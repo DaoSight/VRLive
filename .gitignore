@@ -1,0 +1,21 @@
+# 构建产物
+native/*.obj
+native/*.exp
+native/*.lib
+native/*.pdb
+native/*_standalone.dll
+bootstrap/*.dll
+bootstrap/*.pdb
+
+# 录制与日志
+*.log
+*.h264
+*.h265
+*.aac
+*.wav
+*.info
+
+# 编辑器
+.vs/
+*.user
+*.suo

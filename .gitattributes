@@ -1,0 +1,19 @@
+# 默认按文本处理，统一 LF 入库
+* text=auto
+
+*.cs        text
+*.shader    text
+*.cginc     text
+*.md        text
+*.json      text
+
+# Windows 批处理必须 CRLF
+*.bat       text eol=crlf
+
+# 这两个是 GBK 编码（脚本里 chcp 936），任何规范化都会破坏它们
+tools/convert_to_mp4.bat          -text
+tools/convert_to_mp4_noaudio.bat  -text
+
+# 二进制
+*.dll           binary
+*.shaderbundle  binary

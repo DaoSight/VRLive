@@ -1,0 +1,863 @@
+﻿// VRLive —— 面板构建与文字刷新
+// 拆分自 VRLive.cs（partial class）。改这里只需要看这一段职责。
+
+using UnityEngine;
+using UnityEngine.XR;
+using UnityEngine.UI;
+using UnityEngine.Events;
+using UnityEngine.PostProcessing;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using System;
+using System.Diagnostics;
+using MeshVR;
+using MVR.FileManagementSecure;
+using MacGruber;
+using Request = MeshVR.AssetLoader.AssetBundleFromFileRequest;
+using UnityEngine.Video;
+using System.Threading;
+// Timeline 的 timeMode 只能按名字取：System.Reflection 被 VaM 沙箱整命名空间禁掉，
+// System.Linq.Expressions 在 .NET 2.0/3.5 档里又没有按名字取成员的 API。
+// TypeDescriptor 只认属性，但 Timeline 这两处正好都是属性。详见 GetMember 的注释。
+using System.ComponentModel;
+using System.Net;
+using System.Net.Sockets;
+using UnityEngine.Rendering;
+using Unity.Collections;
+using UnityEngine.Audio;
+
+namespace VrLive
+{
+    public partial class VRLive
+    {
+
+
+        // ---------- 隐藏项辅助：保留 storable，不建界面控件 ----------
+        //
+        // 2026-11-20 的 UI 评审把界面从 70 项压到 30 项。被拿掉的项并没有删功能：
+        // 它们的 JSONStorable 照样创建、照样注册，场景里存的值照样读回来，
+        // 代码里 .val 的读取一律不受影响 —— 只是不再 CreateToggle/CreateSlider。
+        JSONStorableBool HiddenToggle(string label, bool def)
+        {
+            JSONStorableBool s = new JSONStorableBool(label, def);
+            s.storeType = JSONStorableParam.StoreType.Full;
+            RegisterBool(s);
+            return s;
+        }
+
+        JSONStorableFloat HiddenFloat(string label, float def, float min, float max)
+        {
+            JSONStorableFloat s = new JSONStorableFloat(label, def, min, max, true, true);
+            s.storeType = JSONStorableParam.StoreType.Full;
+            RegisterFloat(s);
+            return s;
+        }
+
+        JSONStorableStringChooser HiddenChooser(string label, List<string> entries, int defIdx)
+        {
+            string def = (defIdx >= 0 && defIdx < entries.Count) ? entries[defIdx] : "";
+            JSONStorableStringChooser s = new JSONStorableStringChooser(label, entries, def, label);
+            s.storeType = JSONStorableParam.StoreType.Full;
+            RegisterStringChooser(s);
+            return s;
+        }
+
+        JSONStorableColor HiddenColor(string label, Color color)
+        {
+            HSVColor hsv = HSVColorPicker.RGBToHSV(color.r, color.g, color.b);
+            JSONStorableColor s = new JSONStorableColor(label, hsv);
+            s.storeType = JSONStorableParam.StoreType.Full;
+            RegisterColor(s);
+            return s;
+        }
+
+        void BuildUI()
+        {
+            Utils.OnInitUI(CreateUIElement);
+
+            // ===================== 0. 隐藏其他相机（置顶） =====================
+            // 勾上把直接画到屏幕的相机 cullingMask 清零（只留 UI 那条路走的是另一套），
+            // 取消勾选时按原样恢复。ESC 也会恢复。
+            // 放在最上面是因为它决定「渲染时桌面上还看不看得到场景」，属于开工前先定的开关。
+            hideOtherCamsChooser = Utils.SetupToggle(this, "隐藏其他相机（ESC 恢复）", false, false);
+            hideOtherCamsChooser.setCallbackFunction += (bool v) => { SetOtherCamerasHidden(v); };
+
+            // ===================== 1. 渲染总开关 =====================
+            // 这就是原来的「预览」开关。名字骗人：它管的是整条渲染管线 ——
+            // 关掉之后 UpdateVRPreview 不再被调用，equirect 不渲，相机也起不来
+            // （点开始只会得到一句「先开渲染总开关」）。所以放到最上面并改名。
+            previewChooser = Utils.SetupToggle(this, "渲染总开关", true, false);
+            previewChooser.setCallbackFunction += (bool v) =>
+            {
+                if (!v && streamOn) StreamStop();
+                // 打开时强制走一次完整重建。原来只置 myNeedSetup，而 Setup 里
+                // BeginVRPreview 还挂在一个「尺寸/参数变了」的条件下：只要这个
+                // 条件不成立，renderCamParentObj 就会一直是 null，点了开关什么
+                // 都不会发生（渲染闸门第一项就 false）。把 oldPreviewSize 打成
+                // -1 让条件必然成立，一次重建把相机和 equirect 全部补齐。
+                if (v) oldPreviewSize = -1f;
+                myNeedSetup = true;
+                UpdateStreamButton();   // 关掉总开关时把「▶ 开始」一起置灰
+            };
+
+            // ===================== 2. 播放 / 停止 =====================
+            // 合成一个按钮，文字随状态变。两个 Action 仍然分开注册，
+            // 热键和 VaM 的触发器照旧能分别调用。
+            Utils.SetupAction(this, "开始相机", StreamStart);
+            Utils.SetupAction(this, "停止相机", StreamStop);
+            streamToggleButton = Utils.SetupButton(this, "▶ 开始", ToggleStreamFromUi, false);
+
+            // ===================== 3. 状态两行 + 复制 =====================
+            // 第一行：帧率 / 尺寸 / 已送帧数
+            // 第二行：推流地址，或存文件的目录（只到目录，不带文件名）
+            streamStat = new JSONStorableString("StreamStat", "");
+            Utils.SetupInfoOneLine(this, streamStat, false);
+            streamStatLine2 = new JSONStorableString("StreamStat2", "");
+            UIDynamicTextInfo line2Ui = Utils.SetupInfoTextNoScroll(this, streamStatLine2, 78f, false);
+            if (line2Ui != null && line2Ui.text != null)
+            {
+                // 默认是横向溢出裁掉：半宽下 "F:/Downloads/virt-a-mate" 就占满一行，
+                // 后面的 Saves\VrLive 直接被切没了。改成折行。
+                line2Ui.text.horizontalOverflow = HorizontalWrapMode.Wrap;
+                line2Ui.text.verticalOverflow = VerticalWrapMode.Overflow;
+            }
+            Utils.SetupButton(this, "复制地址", CopyStreamTarget, false);
+            RefreshStreamTargetLines();
+
+            // ===================== 4. 输出方式（二选一） =====================
+            streamTargetChooser = Utils.SetupStringChooser(this, "输出方式", STREAM_TARGET_NAMES, 0, false);
+            streamTargetChooser.setCallbackFunction += (string v) =>
+            {
+                streamHttp = (v == STREAM_TARGET_NAMES[0]);
+                // 换路线就把帧率拨到那一路的正确值：60 / 36 不是口味问题，
+                // 是「动画推进方式」和「GPU 吞吐」分别定出来的。
+                ApplyTargetDefaults();
+                RefreshStreamTargetLines();
+            };
+
+            // 直播服务器地址：只管推流时的 IP 和端口。默认填本机检测结果 + 默认端口，
+            // 换台机器时端口被占就直接在这里改，不用去改代码。
+            streamHostChooser = new JSONStorableString("直播服务器地址", GetLanIp() + ":" + DEFAULT_HTTP_PORT);
+            RegisterString(streamHostChooser);
+            Utils.SetupTextInput(this, "直播服务器地址", streamHostChooser, false);
+            streamHostChooser.setCallbackFunction += (string v) => { RefreshStreamTargetLines(); };
+
+            // ===================== 5. 开相机时恢复播放 =====================
+            // 勾上：开始相机时如果 VaM 处于冻结（主界面的 freeze），先解冻；
+            // 停止相机时再冻结回去（只在开流前确实是冻结状态时才冻回去，
+            // 跟 Eosin 原插件的 unfrozeOnStart 一个路子）。
+            // 控件在面板底部的「开关」区（BuildUI 末尾统一创建）。
+
+            // ===================== 6. 预览组 =====================
+            // 「VR相机切换为预览模式」：勾上 = 预览走平面透视（每眼 1 遍），
+            // 不勾 = 走 cubemap 全景（每眼 5 遍）。默认勾着省资源；
+            // 开始相机时自动取消（相机必须要 cubemap），结束后还原。
+            // 「VR相机切换为预览模式」勾选框也在底部「开关」区，这里只剩 FOV 滑块。
+            streamPlanarFovChooser = new JSONStorableFloat("预览 FOV", 100, 60, 140, true, true);
+            RegisterFloat(streamPlanarFovChooser);
+            CreateSlider(streamPlanarFovChooser, true);
+
+            // ===================== 7. 相机参数 =====================
+            // 相机角分辨率（像素/度）。**这是所有渲染源唯一的尺寸旋钮**：
+            // 宽 = 水平 FOV × 这个值，高 = 宽 ÷ (tanH/tanV)（相机 aspect 必须
+            // 与视锥一致，否则画面拉扁）。方形视锥时它就等于垂直 FOV × 这个值。
+            //
+            // 为什么不用「边长为 N 像素」：同一个边长在三种相机上意味着三种角分辨率。
+            // 立方图每面 90°，单段 140×140，两段 120×90 —— 都叫 2048 的时候，
+            // 它们分别是 22.8 / 14.6 / 20.5 px/度。同一个数字调出来三种画质，
+            // 换档就失去可比性，也没法照着输出分辨率去定值。
+            //
+            // 定标：3840 宽铺 180° 是 21.3 px/度，所以 22 = 源图不比 8K 输出软。
+            // 下限 10 大约是它的一半（明显糊，但每面面积只剩 1/5）；上限 65 是为了让
+            // 90°~150° 九档单面都不欠采样（临界值见 README 那张表：90→29、140→52、150→65）。
+            // 代价在显存：res=65 时单面 140° 是 9096²（663 MB），5 面是 5848²×5（1.34 GB），
+            // 都是「颜色+深度、无 MSAA」的口径，8GB 卡只在中低 FOV 下宽裕。
+            // 超过临界只多出抗锯齿 —— 画布钉死在 22.76 px/度，多出来的源像素全被丢掉。
+            angResChooser = new JSONStorableFloat("相机角分辨率", 22f, 10f, 65f, true, true);
+            RegisterFloat(angResChooser);
+            CreateSlider(angResChooser, true);
+            // 尺寸变了就得重建 RT。Setup 里靠比较 oldAngRes 决定重建，但那个比较
+            // 只有在 myNeedSetup 被置起的时候才会跑 —— 少了这一句，滑块拖动只会
+            // 改面板上的数字，画面一直是旧尺寸，而且没有任何提示。
+            angResChooser.setCallbackFunction += (float v) =>
+            {
+                myNeedSetup = true;
+                RefreshBitrateInfo();
+            };
+
+            // 上限 4096：这张是 180° 等距柱状图，SBS 宽 = 单眼 ×2 = 8192，正好是 NVENC
+            // 的宽度上限。再多一个像素不是变慢，是 nvEncInitializeEncoder 直接回
+            // NV_ENC_ERR_INVALID_PARAM、会话当场作废，所以不给这个选项。
+            streamEyeSizeChooser = new JSONStorableFloat("相机单眼分辨率", 1920, 480, 4096, true, true);
+            RegisterFloat(streamEyeSizeChooser);
+            CreateSlider(streamEyeSizeChooser, true);
+
+            // ============ 码率：默认自动 ============
+            // 「这次该开多少」不该是个手感问题。码率 = 整幅像素 × 输出帧率 × bpp，
+            // 眼宽一改、帧率一改这个数就变了，靠记忆里的值必然一半时间是错的。
+            streamAutoBitrateChooser = Utils.SetupToggle(this, "码率自动（按分辨率×帧率）", true, false);
+            streamQualityChooser = Utils.SetupStringChooser(this, "画质档位", STREAM_QUALITY_NAMES, 0, false);
+
+            streamMbpsChooser = new JSONStorableFloat("相机码率", 100, 10, 400, true, true);
+            RegisterFloat(streamMbpsChooser);
+            CreateSlider(streamMbpsChooser, true);
+
+            // ============ 存文件：恒定 QP，码率滑块不参与 ============
+            //
+            // 为什么不能沿用码率：CBR 的语义是「把额度花掉」，设 400 就一路降 QP
+            // 逼近 400，体积由滑块决定而不是由内容决定。实测 7680x3840 额度 400
+            // 跑出 0.210 bpp，而同一台机器 VRRenderer 用 libx265 CRF18 只要
+            // 0.054 bpp（3 分钟 2GB）—— 差 4 倍，大头是率控模式不是内容。
+            // 换成恒定 QP 之后，体积只跟「画面复杂度 × 一个固定量化精度」有关。
+            //
+            // 档位对照（凭经验，认不准就录 10 秒看体积）：
+            //   18~20 接近视觉无损，体积大   22 均衡（默认）
+            //   24~26 明显小一截，静态场景几乎看不出   28+ 省空间，暗部会起块
+            fileQpChooser = new JSONStorableFloat("存文件画质 QP", 22, 16, 34, true, true);
+            RegisterFloat(fileQpChooser);
+            CreateSlider(fileQpChooser, true);
+            fileQpChooser.setCallbackFunction += (float v) => { RefreshBitrateInfo(); };
+
+            // 自动档下这个滑块不参与开流，只是保留上次手填的值；实际用多少看下面这行。
+            bitrateInfo = new JSONStorableString("BitrateInfo", "");
+            bitrateInfoUi = Utils.SetupInfoTextNoScroll(this, bitrateInfo, 110f, false);
+            if (bitrateInfoUi != null && bitrateInfoUi.text != null)
+            {
+                bitrateInfoUi.text.horizontalOverflow = HorizontalWrapMode.Wrap;
+                bitrateInfoUi.text.verticalOverflow = VerticalWrapMode.Overflow;
+            }
+
+            streamEyeSizeChooser.setCallbackFunction += (float v) => { RefreshBitrateInfo(); };
+            streamMbpsChooser.setCallbackFunction += (float v) => { RefreshBitrateInfo(); };
+            streamQualityChooser.setCallbackFunction += (string v) => { RefreshBitrateInfo(); };
+            streamAutoBitrateChooser.setCallbackFunction += (bool v) => { RefreshBitrateInfo(); };
+
+            // 恒定输出帧率。36 是实测甜点：P4 预设 enc 10ms，2560 眼宽 GPU 71%。
+            streamFpsChooser = new JSONStorableFloat("相机帧率（恒定）", 36, 15, 60, true, true);
+            RegisterFloat(streamFpsChooser);
+            CreateSlider(streamFpsChooser, true);
+            streamFpsChooser.setCallbackFunction += (float v) => { RefreshBitrateInfo(); };
+
+            // 上面四个控件的值都齐了，这里补一次初始文字
+            RefreshBitrateInfo();
+
+            // 全景渲染期间关掉实时阴影。默认勾着 —— 见 UpdateVRPreview 的注释：
+            // built-in 管线下每调一次 cam.Render() 都要重算 shadow map，全景一帧
+            // 要渲 6~10 遍，等于把同一份 shadow map 重建 6~10 次；而 shadow map
+            // 尺寸只由 QualitySettings 决定，跟 cubemap 面分辨率毫无关系，所以
+            // 降面分辨率对这块是零收益。觉得画面变平就取消勾选。
+            // 默认不关阴影：关了人物没有实时阴影，看着像塑料，比掉几帧更难受。
+            // 想要帧率的人自己勾。
+            // 「全景渲染时关闭实时阴影」勾选框在底部「开关」区。
+
+            // 音轨只对「存储到文件」有意义：推流那条是裸 HEVC over HTTP，
+            // 没有容器可以放音频。勾着但选了推流时，开流会在日志里说明一句然后跳过。
+            // 「录制音频」勾选框在底部「开关」区。
+
+            // ============ 7.5 Timeline 时间模式 ============
+            // 先扫一遍再建控件：这一块的高度是按条数算的，控件建完再改高度要多绕一圈。
+            //
+            // 先用自己探一下 TypeDescriptor 在这套沙箱里能不能跑 —— 我们是 MVRScript，
+            // 跟 AtomPlugin 一样是 MonoBehaviour。这行日志能直接区分「沙箱把
+            // System.ComponentModel 也拦了」和「属性名对不上」两种完全不同的故障。
+            try
+            {
+                int probe = TypeDescriptor.GetProperties(this).Count;
+                SilentLog("VRLive: TypeDescriptor 自检 = " + probe + " 个属性"
+                    + (probe > 0 ? "（可用）" : "（空，读别的插件必失败）"));
+            }
+            catch (Exception e)
+            {
+                SilentErr("VRLive: TypeDescriptor 自检失败 - " + e.Message);
+            }
+            ScanTimelinePlugins();
+            timelineInfo = new JSONStorableString("TimelineModes", BuildTimelineText());
+            timelineInfoUi = Utils.SetupInfoTextNoScroll(this, timelineInfo,
+                30f * Mathf.Max(1, timelineModes.Count) + 14f, false);
+            if (timelineInfoUi != null && timelineInfoUi.text != null)
+            {
+                timelineInfoUi.text.horizontalOverflow = HorizontalWrapMode.Wrap;
+                timelineInfoUi.text.verticalOverflow = VerticalWrapMode.Overflow;
+            }
+            Utils.SetupButton(this, "全部设置为real time", TimelineAllRealTime, false);
+            Utils.SetupButton(this, "全部设置为 game time", TimelineAllGameTime, false);
+
+            // ===================== 8. 基础 =====================
+            // 渲染模式只留 VR180 / VR360 立体：相机只认立体，平面预览另有开关。
+            JSONStorableStringChooser renderModeChooser = Utils.SetupStringChooser(this, "渲染模式", RENDERMODE_NAMES_SHORT, 0, true);
+            // 立体模式只剩三档：每眼 5 面（立方图，全向准确）、每眼 2 面（分段
+            // 球面，重场景明显更快）、每眼 1 面（一遍，正前方一个方形窗口）。
+            JSONStorableStringChooser stereoModeChooser = Utils.SetupStringChooser(this, "立体模式", STEREOMODE_NAMES_SHORT, 0, true);
+            // 单眼 1 面档的 FOV，紧跟「立体模式」下面，瞳距之前 ——
+            // 这两个是同一个话题（这一档怎么拍），瞳距是所有档通用的。
+            // 滑块连续，SingleFovDeg() 吸附到 90 + 10k，实际只有 90/100/.../170
+            // 九个取值。档距回到 10：细扫那一轮（90~110 步进 1）在 2048² 下
+            // 测出来毫无规律，说明那条曲线不是「找拐点」能解决的，
+            // 再密的采样也只是把噪声采出来。
+            //
+            // 默认 140：150 在同样一张源图上把视锥展得更开，中心那块被摊薄，
+            // 画面中间会糊；140 是「覆盖」和「中心清晰度」都还能看的那一档。
+            singleFovChooser = Utils.SetupSliderFloat(this, "单眼1面FOV", 140f, 90f, 170f, true);
+            singleFovChooser.setCallbackFunction += (float v) =>
+            {
+                float snapped = 90f + Mathf.Round((v - 90f) / 10f) * 10f;
+                // 赋值会再进一次回调，第二次就相等了，不会递归。
+                if (Mathf.Abs(snapped - v) > 0.01f)
+                {
+                    singleFovChooser.val = snapped;
+                    return;
+                }
+                // 段布局变了：视锥、segHalfW、_CoverFov 全跟着走，必须重设。
+                oldOverlap = -1f;
+                myNeedSetup = true;
+            };
+            JSONStorableFloat ipdChooser = Utils.SetupSliderFloatWithRange(this, "瞳距（毫米）", DEFAULT_IPD, 40, 90, true);
+            JSONStorableStringChooser msaaChooser = Utils.SetupStringChooser(this, "VR 与平面 MSAA", MSAA_NAMES, DEFAULT_MSAA_IDX, true);
+
+            List<string> sceneAtoms = new List<string>() { "无" };
+            foreach (string id in SuperController.singleton.GetAtomUIDs())
+            {
+                if (id != null)
+                    sceneAtoms.Add(id);
+            }
+
+            JSONStorableStringChooser focusObject = new JSONStorableStringChooser("相机目标", sceneAtoms, "无", "相机目标（新增 Atom 后请重载插件）");
+            RegisterStringChooser(focusObject);
+            CreateFilterablePopup(focusObject, true);
+
+            // ===================== 9. 高级 =====================
+            JSONStorableStringChooser frameRateChooser = Utils.SetupStringChooser(this, "目标帧率上限", FRAMERATE_NAMES, DEFAULT_FRAMERATE_IDX, true);
+            // 这一组勾选框全部在面板底部的「开关」区统一创建。
+            JSONStorableFloat previewSizeChooser = Utils.SetupSliderFloat(this, "预览尺寸（%）", previewSize * 100f, 1f, ((float)(Screen.height * (1 - previewPadding * 3f)) / (float)Screen.width) * 100f, true);
+
+            // ===================== 只读状态 =====================
+            // 这三个只留 storable、不建控件：它们只在 Setup() / 渲染结束时写一次，
+            // 值不变就一个字都不会动。摆在面板上永远停在「~1.0 GB / 60 FPS /
+            // 开始渲染后显示」，看着像坏了 —— 实际是没东西可刷新。
+            // 保留 storable 是因为存档和日志还在用这几个键，删掉会让老场景丢字段。
+            myMemoryInfo = new JSONStorableString("MemoryInfo", "");
+            effectiveFrameRate = new JSONStorableString("FrameRateInfo", "");
+            perfInfo = new JSONStorableString("PerfInfo", "");
+            // 每秒一行的运行采样：帧率 / 投影 / 面分辨率 / 输出尺寸 / 全景渲染耗时。
+            // 这一条是真在刷新的，留着。
+            logInfo = new JSONStorableString("LogSample", "");
+            Utils.SetupInfoTextNoScroll(this, logInfo, 56f, false);
+
+            // ===================== 以下全部隐藏（保留 storable） =====================
+            // 相机画面上翻：只有 headset 那边看到上下颠倒才需要动，属于一次性调试项。
+            streamFlipChooser = HiddenToggle("相机画面上下翻转", true);
+            // H.264：3840 宽以上编不了，勾着只会在开流时白跑一次失败的初始化。
+            streamH264Chooser = HiddenToggle("编码用 H.264（兼容优先，不勾=HEVC）", false);
+            // 画幅比例 / 输出分辨率：只影响非 180 路径与内存估算，界面不露出。
+            JSONStorableStringChooser aspectRatioChooser = HiddenChooser("画幅比例", ASPECTRATIO_NAMES, DEFAULT_ASPECTRATIO_IDX);
+            JSONStorableStringChooser resolutionChooserOutput = HiddenChooser("输出分辨率", RESOLUTION_NAMES[DEFAULT_ASPECTRATIO_IDX], DEFAULT_RESOLUTION_IDX[DEFAULT_ASPECTRATIO_IDX]);
+            JSONStorableFloat framesToSkipChooser = HiddenFloat("每隔 n 帧渲染一次", 1, 1, 10);
+            JSONStorableFloat lilyRenderOverlapChooser = HiddenFloat("平滑拼接重叠（%）", 0, 0, 100);
+            // 平面三个参数：平面预览走 streamPlanarFovChooser，这三个已经是死代码的入口。
+            JSONStorableFloat flatHorizontalFovChooser = HiddenFloat("平面水平视角", flatHorizontalFov, 0.1f, 179.9f);
+            JSONStorableFloat flatSupersamplingChooser = HiddenFloat("平面超采样倍数", 1, 1, 8);
+            JSONStorableStringChooser kernelModeChooser = HiddenChooser("平面缩放算法", KERNEL_NAMES, myKernelMode);
+            // 序列录制用
+            preserveTransparencyChooser = HiddenToggle("保留透明通道（仅 PNG）", false);
+            // 背景视频 / 图片整套
+            renderBackgroundChooser = HiddenToggle("渲染背景到输出", true);
+            backgroundColor = HiddenColor("背景颜色", Color.black);
+            hideBackgroundColorOnPreviewOnly = HiddenToggle("仅预览时隐藏背景色", false);
+            loopChooser = HiddenToggle("循环视频", true);
+            timeChooser = HiddenFloat("视频时间", 0, 0, 10000);
+            JSONStorableStringChooser backgroundStereoLayoutChooser = HiddenChooser("背景立体布局", STEREO_LAYOUTS, 0);
+
+            TextureSettings textureSettings = new TextureSettings();
+            textureSettings.compress = true;
+            textureSettings.linearColor = false;
+            textureSettings.createMipMaps = false;
+            textureSettings.anisoLevel = 0;
+            textureSettings.bumpStrength = 0;
+            textureSettings.filterMode = FilterMode.Bilinear;
+
+            previewBackgroundChooser = new JSONStorableUrl("加载背景图片", "", (string url) =>
+            {
+                if (!string.IsNullOrEmpty(url)) Utils.QueueLoadTexture(url, textureSettings, PreviewBackgroundLoaded);
+            }, "jpg|png|tif|tiff");
+            RegisterUrl(previewBackgroundChooser);
+
+            videoURL = new JSONStorableUrl("背景视频", string.Empty, (string url) => { LoadURLVideo(url); }, "mp4|asf|avi|dv|m4v|mov|mpg|mpeg|ogv|vp8|webm|wmv");
+            RegisterUrl(videoURL);
+
+            seamTextureUrl = new JSONStorableUrl("加载接缝贴图", "", (string url) =>
+            {
+                if (!string.IsNullOrEmpty(url)) Utils.QueueLoadTexture(url, textureSettings, SeamTextureLoaded);
+            }, "jpg|png|tif|tiff");
+            RegisterUrl(seamTextureUrl);
+
+            // 自检那几个按钮的输出去处：控件不建，但代码到处在往 .val 里写。
+            // logInfo 的创建已经提到「只读状态」组里了（那边要建控件显示）。
+            nativeInfo = new JSONStorableString("NativeInfo", "");
+
+            focusObject.setCallbackFunction += (string v) =>
+            {
+                Atom atom = SuperController.singleton.GetAtomByUid(v);
+                if (atom != null && atom != containingAtom)
+                {
+                    if (atom.type == "Person")
+                        cameraTarget = atom.GetStorableByID("headControl").transform;
+                    else
+                        cameraTarget = atom.GetStorableByID("control").transform;
+
+                    Transform t;
+                    if ((t = cameraTarget.parent) != null && t.gameObject.name == "reParentObject")
+                    {
+                        if ((t = t.Find("object")) != null)
+                        {
+                            if ((t = t.Find("rescaleObject")) != null)
+                            {
+                                if ((t = t.Find("SphereRender")) != null)
+                                {
+                                    if (t.gameObject.GetComponent<MeshRenderer>() != null)
+                                    {
+                                        int layer = LayerMask.NameToLayer("UI");
+                                        if (targetSphereObject != null)
+                                        {
+                                            targetSphereObject.layer ^= layer;
+                                            SyncSelectionVisibility();
+                                        }
+
+                                        targetSphereObject = t.gameObject;
+
+                                        if ((t.gameObject.layer & layer) != layer)
+                                        {
+                                            targetSphereObject.layer |= layer;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    if (targetSphereObject != null)
+                    {
+                        SyncSelectionVisibility();
+                        targetSphereObject.layer ^= LayerMask.NameToLayer("UI");
+                    }
+
+                    targetSphereObject = null;
+                    cameraTarget = null;
+                }
+            };
+
+            backgroundStereoLayoutChooser.setCallbackFunction += (string v) =>
+            {
+                backgroundStereoLayout = STEREO_LAYOUTS.FindIndex((string entry) => { return entry == v; });
+                if (backgroundStereoLayout < 0)
+                    backgroundStereoLayout = BG_MONO;
+            };
+
+            stereoModeChooser.setCallbackFunction += (string v) =>
+            {
+                stereoMode = STEREOMODE_NAMES.FindIndex((string entry) => { return entry == v; });
+                if (stereoMode < 0)
+                    stereoMode = STEREO_STATIC;
+
+                oldOverlap = -1f;
+                myNeedSetup = true;
+            };
+
+            hideBackgroundColorOnPreviewOnly.setCallbackFunction += (bool v) =>
+            {
+                if (v)
+                {
+                    previewCamera.backgroundColor = Color.clear;
+                }
+                else if (!(preserveTransparencyChooser.val && myFileFormat == FORMAT_PNG))
+                {
+                    Color color = Color.HSVToRGB(backgroundColor.val.H, backgroundColor.val.S, backgroundColor.val.V);
+                    previewCamera.backgroundColor = color;
+                }
+                oldOverlap = -1;
+                myNeedSetup = true;
+            };
+
+            backgroundColor.setCallbackFunction += (float h, float s, float v) =>
+            {
+                if (!(preserveTransparencyChooser.val && myFileFormat == FORMAT_PNG) && !hideBackgroundColorOnPreviewOnly.val)
+                    previewCamera.backgroundColor = Color.HSVToRGB(backgroundColor.val.H, backgroundColor.val.S, backgroundColor.val.V);
+
+                oldOverlap = -1;
+                myNeedSetup = true;
+            };
+
+            preserveTransparencyChooser.setCallbackFunction += (bool v) =>
+            {
+                if (v && myFileFormat == FORMAT_PNG)
+                {
+                    previewCamera.backgroundColor = Color.clear;
+                }
+                else if (!hideBackgroundColorOnPreviewOnly.val)
+                {
+                    Color color = Color.HSVToRGB(backgroundColor.val.H, backgroundColor.val.S, backgroundColor.val.V);
+                    previewCamera.backgroundColor = color;
+                }
+
+                oldOverlap = -1;
+                myNeedSetup = true;
+            };
+
+            timeChooser.setCallbackFunction += (float v) =>
+            {
+                if (insideUpdate)
+                    return;
+                else if (videoPlayer != null)
+                    videoPlayer.time = v;
+            };
+
+            loopChooser.setCallbackFunction += (bool v) =>
+            {
+                if (videoPlayer != null)
+                    videoPlayer.isLooping = v;
+            };
+
+            lilyRenderOverlapChooser.setCallbackFunction += (float v) =>
+            {
+                lilyRenderOverlap = v / 100f;
+
+                myNeedSetup = true;
+            };
+
+            renderBackgroundChooser.setCallbackFunction += (bool b) =>
+            {
+                myNeedSetup = true;
+            };
+
+            previewSizeChooser.setCallbackFunction += (float v) =>
+            {
+                previewSize = v / 100f;
+                myNeedSetup = true;
+            };
+
+            kernelModeChooser.setCallbackFunction += (string v) =>
+            {
+                myKernelMode = kernelModeChooser.choices.FindIndex((string entry) => { return entry == v; });
+            };
+
+            flatSupersamplingChooser.setCallbackFunction += (float v) =>
+            {
+                if (v != 1 && myConvolutionMaterial == null)
+                {
+                    flatSupersampling = 1;
+                    flatSupersamplingChooser.val = 1;
+                }
+                else
+                    flatSupersampling = (int)v;
+
+                myNeedSetup = true;
+            };
+
+            flatHorizontalFovChooser.setCallbackFunction += (float v) =>
+            {
+                flatHorizontalFov = v;
+                myNeedSetup = true;
+            };
+
+            framesToSkipChooser.setCallbackFunction += (float v) =>
+            {
+                framesToSkip = (int)v - 1;
+
+                myNeedSetup = true;
+            };
+
+            frameRateChooser.setCallbackFunction += (string v) =>
+            {
+                frameRateIdx = frameRateChooser.choices.FindIndex((string entry) => { return entry == v; });
+                if (frameRateIdx < 0)
+                    frameRateIdx = DEFAULT_FRAMERATE_IDX;
+
+                frameRateInt = int.Parse(v);
+
+                myNeedSetup = true;
+            };
+            ipdChooser.setCallbackFunction += (float v) =>
+            {
+                ipd = v;
+                myNeedSetup = true;
+            };
+
+            renderModeChooser.setCallbackFunction += (string v) =>
+            {
+                renderModeIdx = RENDERMODE_NAMES.FindIndex((string entry) => { return entry == v; });
+                if (renderModeIdx < 0)
+                    renderModeIdx = DEFAULT_RENDERMODE_IDX;
+
+                bBvhRender = renderModeIdx == 5;
+                bStereoRender = renderModeIdx == 1 || renderModeIdx == 2;
+                b180Degrees = renderModeIdx == 1 || renderModeIdx == 3;
+                bFlatRender = renderModeIdx == 0 || renderModeIdx == 5;
+
+                oldOverlap = -1f;
+                myNeedSetup = true;
+            };
+
+            aspectRatioChooser.setCallbackFunction += (string v) =>
+            {
+                int aspectRatioIdx = ASPECTRATIO_NAMES.FindIndex((string entry) => { return entry == v; });
+                if (aspectRatioIdx < 0)
+                    aspectRatioIdx = DEFAULT_ASPECTRATIO_IDX;
+                if (aspectRatioIdx != myAspectRatioIdx)
+                {
+                    myAspectRatioIdx = aspectRatioIdx;
+                    resolutionChooserOutput.choices = RESOLUTION_NAMES[myAspectRatioIdx];
+                    resolutionChooserOutput.valNoCallback = RESOLUTION_NAMES[myAspectRatioIdx][DEFAULT_RESOLUTION_IDX[myAspectRatioIdx]];
+                    resolutionChooserOutput.setCallbackFunction(resolutionChooserOutput.val);
+                }
+                myNeedSetup = true;
+            };
+            resolutionChooserOutput.setCallbackFunction += (string v) =>
+            {
+                myResolutionIdx = resolutionChooserOutput.choices.FindIndex((string entry) => { return entry == v; });
+                if (myResolutionIdx < 0)
+                    myResolutionIdx = DEFAULT_RESOLUTION_IDX[myAspectRatioIdx];
+                myNeedSetup = true;
+            };
+
+            msaaChooser.setCallbackFunction += (string v) =>
+            {
+                int idx = MSAA_NAMES.FindIndex((string entry) => { return entry == v; });
+                if (idx < 0 || idx >= MSAA_VALUES.Count)
+                    idx = DEFAULT_MSAA_IDX;
+                myMsaaLevel = MSAA_VALUES[idx];
+                myNeedSetup = true;
+            };
+
+            // ===================== 10. 开关（统一收在面板最下方） =====================
+            // 这些勾选框原来散在各组里，跟滑块、下拉混排：调一个数字要跨过三行勾选框，
+            // 想找某个开关又得记得它在哪一组。它们都是「一次定好、之后基本不动」的
+            // 布尔项，全部收到最下方一列，上面几组就只剩真正需要反复拖的数值。
+            //
+            // 留在原位的三个是开工前必须先定的：隐藏其他相机（决定桌面上看不看得到）、
+            // 渲染总开关（关掉连相机都起不来）、码率自动（决定下面码率滑块算不算数）。
+            unpauseVideoOnRenderChooser = Utils.SetupToggle(this, "渲染时恢复视频播放", true, false);
+            streamPlanarSbsChooser = Utils.SetupToggle(this, "VR相机切换为预览模式", true, false);
+            cubemapSkipShadowChooser = Utils.SetupToggle(this, "全景渲染时关闭实时阴影", false, false);
+            shadowBudgetChooser = Utils.SetupStringChooser(this, "录制阴影预算", SHADOW_BUDGET_NAMES, 0, false);
+            // VR180 只有前半球有用，四个侧面各有一半落在后半球。打开后
+            // 只渲前半球那块，像素省 40%；遍数不变（shadow map 仍按原样重建）。
+            halfFaceChooser = Utils.SetupToggle(this, "只渲染前半球（VR180 省 40% 像素）", false, false);
+            // 录制中改档位要立刻生效：先还回原值再按新档重设，否则用户拖着
+            // 滑块看帧率，怎么改都不动，只会以为这个控件坏了。
+            shadowBudgetChooser.setCallbackFunction += (string v) =>
+            {
+                if (!streamOn) return;
+                RestoreShadowBudget();
+                ApplyShadowBudget();
+            };
+            // 两条路的产物不一样：存文件是 .h265 + 同名 .wav（录制期间静音），
+            // 推流是 AAC 直接混进 TS（不静音，PC 照样外放）。名字里都写上，
+            // 免得有人在推流时找不到那根「多出来的线」。
+            recordAudioChooser = Utils.SetupToggle(this, "录制音频（存文件写 WAV，推流混 AAC）", true, false);
+            usePostProcessing = Utils.SetupToggle(this, "使用后处理效果", false, false);
+            // 命令缓冲与我们的渲染方式不兼容：SyncCommandBuffers 搬的是 Camera.main
+            // 上同一个实例，5 面 ×2 眼就是每帧跑十遍；而且它只认 Camera.main，主相机
+            // 一换就整个人失效。控件先收起来，但 storable 照常注册 —— 存档里已有的值
+            // 读得回来，SyncCommandBuffers 那段代码一行没动。
+            useCommandBuffers = new JSONStorableBool("使用命令缓冲效果", false);
+            useCommandBuffers.storeType = JSONStorableParam.StoreType.Full;
+            RegisterBool(useCommandBuffers);
+            previewAudioFromCamPos = Utils.SetupToggle(this, "从相机位置预览音频", true, false);
+            crosshairChooser = Utils.SetupToggle(this, "准星", false, false);
+            leaveEmptySphereVisible = Utils.SetupToggle(this, "空物体与目标保持可见", true, false);
+            previewStaysOpenChooser = Utils.SetupToggle(this, "预览窗口常开", true, false);
+
+            // 两个回调必须跟着控件走：注册时字段已经有了，放回原来的位置会 NRE
+            // （原来它们在 BuildUI 中段执行，那时字段还是 null）。
+            previewAudioFromCamPos.setCallbackFunction += (bool b) =>
+            {
+                GameObject currentListener = GameObject.FindObjectOfType<AudioListener>()?.gameObject;
+                GameObject newListener = null;
+
+                if (b)
+                    newListener = containingAtom.mainController.gameObject;
+                else
+                    newListener = originalAudioListener;
+
+                if (newListener == null)
+                    return;
+
+                if (currentListener != newListener)
+                {
+                    if (currentListener != null)
+                    {
+                        currentListener.GetComponent<AudioListener>().enabled = false;
+                        Destroy(currentListener.GetComponent<AudioListener>());
+                    }
+                    newListener.AddComponent<AudioListener>();
+                    newListener.GetComponent<AudioListener>().velocityUpdateMode = originalVelocityUpdateMode;
+                }
+            };
+
+            leaveEmptySphereVisible.setCallbackFunction += (bool b) =>
+            {
+                SyncSelectionVisibility();
+            };
+        }
+
+        void SyncSelectionVisibility()
+        {
+            var selectedController = SuperController.singleton.GetSelectedController();
+
+            if (cameraTarget != null && targetSphereObject != null)
+            {
+                if (selectedController?.gameObject != cameraTarget.gameObject)
+                    targetSphereObject.GetComponent<MeshRenderer>().enabled = false;
+                else
+                    targetSphereObject.GetComponent<MeshRenderer>().enabled = true;
+            }
+            if (sphereObject != null)
+            {
+                if (selectedController?.gameObject != myContainingAtom?.mainController?.gameObject)
+                    sphereObject.GetComponent<MeshRenderer>().enabled = false;
+                else
+                    sphereObject.GetComponent<MeshRenderer>().enabled = true;
+            }
+        }
+
+        // 条数会变（换场景、加 atom），文字高度跟着走，否则多出来的行会被背景截掉。
+        void ResizeTimelineInfoUi()
+        {
+            if (timelineInfoUi == null || timelineInfoUi.layout == null) return;
+            float h = 30f * Mathf.Max(1, timelineModes.Count) + 14f;
+            timelineInfoUi.layout.minHeight = h;
+            timelineInfoUi.layout.preferredHeight = h;
+        }
+
+        // VaM 的 info 框高度是 LayoutElement 上的固定值，文字一超就往下压到
+        // 下一个控件上（实测：码率那三行压住了 timeline 状态栏）。所以按内容
+        // 估行数 —— 中文按 2 个单位宽、ASCII 按 1 个，半宽面板一行约 30 单位。
+        // 下限 3 行是留余量：估少了照样重叠，估多了只是多一块空白。
+        void ResizeBitrateInfoUi(string text)
+        {
+            if (bitrateInfoUi == null || bitrateInfoUi.layout == null) return;
+
+            int lines = 0;
+            string[] parts = (text ?? "").Split('\n');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                float units = 0f;
+                string p = parts[i];
+                for (int c = 0; c < p.Length; c++)
+                    units += (p[c] > 0x2E80) ? 2f : 1f;
+                lines += Mathf.Max(1, Mathf.CeilToInt(units / 30f));
+            }
+
+            float h = 30f * Mathf.Clamp(lines, 3, 7) + 14f;
+            bitrateInfoUi.layout.minHeight = h;
+            bitrateInfoUi.layout.preferredHeight = h;
+        }
+
+        void UpdateStreamButton()
+        {
+            if (streamToggleButton == null || streamToggleButton.button == null) return;
+
+            // 冷却期内也算「不可点」：操作虽然已经返回，但那一刻排队的那次
+            // 点击还没被派发，得等它过去。
+            bool cooling = streamBusyUntil > 0f && Time.realtimeSinceStartup < streamBusyUntil;
+            bool busy = streamBusy || cooling;
+
+            // 渲染总开关关着的时候相机根本起不来（equirect 纹理不存在）。
+            // 与其让人点了再吃一句「先开渲染总开关」，不如直接把按钮置灰。
+            bool usable = !busy && (streamOn || previewChooser == null || previewChooser.val);
+            streamToggleButton.button.interactable = usable;
+
+            // 不依赖 UIDynamicButton 里那个字段叫什么：从 Button 往下找 Text，
+            // 自己身上或子物体上都能命中，找不到就静默不动（不影响开关本身）。
+            Text txt = streamToggleButton.button.GetComponentInChildren<Text>();
+            if (txt == null) return;
+            // 三角 = 开始，方块 = 停止。Arial 里两个字形都有，不用额外字体。
+            string want = streamBusy && streamBusyLabel != null
+                ? streamBusyLabel
+                : (streamOn ? "■ 停止" : "▶ 开始");
+            if (txt.text != want) txt.text = want;
+            // 黑体加粗：按钮底色是浅色，白字在浅底上几乎看不见。
+            if (txt.fontStyle != FontStyle.Bold) txt.fontStyle = FontStyle.Bold;
+            Color wantColor = usable ? Color.black : new Color(0.45f, 0.45f, 0.45f, 1f);
+            if (txt.color != wantColor) txt.color = wantColor;
+        }
+
+        void RefreshStreamTargetLines()
+        {
+            if (streamStatLine2 == null) return;
+            StreamUpdateStat();
+        }
+
+        void CopyStreamTarget()
+        {
+            try
+            {
+                string txt = CurrentStreamTarget();
+                GUIUtility.systemCopyBuffer = txt;
+                SilentLog("VRLive: 已复制到剪贴板 " + txt);
+            }
+            catch (Exception e)
+            {
+                SilentErr("VRLive: 复制失败 - " + e.Message);
+            }
+        }
+
+        // 面板上那一行：当前会用什么码率、按什么算出来的。
+        // 尺寸故意显示成「整幅（SBS）」，因为码率的分母就是它 —— 每眼边长乘 2
+        // 才是编码器真正吃进去的像素数。
+        void RefreshBitrateInfo()
+        {
+            if (bitrateInfo == null || streamEyeSizeChooser == null || streamFpsChooser == null)
+                return;
+
+            int eye = ((int)streamEyeSizeChooser.val) & ~1;
+            int w = eye * 2;
+            int fps = Mathf.Max(1, (int)streamFpsChooser.val);
+            bool h264 = streamH264Chooser != null && streamH264Chooser.val;
+            int auto = CalcStreamMbps(w, eye, fps, h264);
+            float bpp = BITRATE_BPP_AT_REF * Mathf.Pow(
+                BITRATE_REF_MEGAPIX / Mathf.Max(0.05f, (float)w * eye / 1000000f), BITRATE_BPP_EXPONENT);
+
+            // 三种情形分开写，别让「存文件」顶着「自动」两个字：
+            // 存文件走恒定 QP，码率滑块、自动档、画质档位全都不参与 ——
+            // 那时体积由「复杂度 × QP」决定，预估码率只能给个量级参考。
+            string mb;
+            if (!streamHttp)
+            {
+                int qp = Mathf.Clamp(
+                    (int)(fileQpChooser != null ? fileQpChooser.val : 22f), 16, 34);
+                // 不在这里猜 Mbps：恒定 QP 下码率完全由画面复杂度决定，猜出来的
+                // 数字只会误导（同一 QP，静态房间和快速舞蹈能差三倍）。真实值等
+                // 录完由 STOPOK 反推，写在下面第二行。
+                mb = "<b>QP " + qp + "</b>（存文件：恒定质量，体积随内容）";
+            }
+            else if (AutoBitrateOn())
+            {
+                mb = "<b>" + auto + " Mbps</b>（推流自动，忽略滑块）";
+            }
+            else
+            {
+                mb = "<b>" + Mathf.Clamp((int)streamMbpsChooser.val, BITRATE_MIN_MBPS, BITRATE_MAX_MBPS)
+                    + " Mbps</b>（推流手动，建议 " + auto + "）";
+            }
+
+            string text = mb + "  " + w + "x" + eye + " @" + fps + "fps"
+                + (streamHttp ? "  " + bpp.ToString("F3") + " bpp" : "")
+                + (h264 ? "  H.264" : "")
+                + (lastBitrateNote != null ? "\n" + lastBitrateNote : "");
+            bitrateInfo.val = text;
+            ResizeBitrateInfoUi(text);
+        }
+
+        // 停流或启动失败后，把「VR相机切换为预览模式」还原成用户原来的勾选。
+        void RestorePlanarPreviewMode()
+        {
+            if (!planarWasOnBeforeStream) return;
+            planarWasOnBeforeStream = false;
+            if (streamPlanarSbsChooser != null) streamPlanarSbsChooser.val = true;
+            SilentLog("VRLive: 已恢复「VR相机切换为预览模式」");
+        }
+    }
+}
