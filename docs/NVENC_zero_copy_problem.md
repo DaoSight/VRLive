@@ -1,5 +1,16 @@
 # VaM + Unity 2018 + NVENC 零拷贝串流：跨设备共享纹理卡在 E_INVALIDARG
 
+> **发布时补注（v1.4.1）**：这份札记写于早期探索阶段。当时原生层的注入方式是
+> `version.dll` 转发，现在改成了 BepInEx + 独立 DLL（见 README「安装」），所以第 1 节
+> 第 3 条硬约束和末尾「关键代码位置」已过时。
+>
+> 第 7 节问的两个问题后来自己解掉了，结论是**顺序反了**：先在自有设备上把 Unity 的共享
+> 纹理 `OpenSharedResource1` 全部打开，**再**建 NVENC 会话，整条路就通了；反过来先建会话
+> 再 open，稳定挂 `E_INVALIDARG 0x80070057`。落点在 `VrlNvencUp`
+> （`native/VRLiveNative.cpp:3063`）与 `VrlRegisterSource` 的最后一步。
+> 其余关于驱动行为、探针实测的记录仍然成立。
+
+
 > 给人/AI 看的完整技术简报。所有结论都有实测日志或探针程序支撑，已排除的假设单独列出。
 
 ## 1. 目标
