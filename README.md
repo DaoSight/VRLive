@@ -248,7 +248,7 @@ native/      原生层源码，编译产物 = <VaM>\BepInEx\VRLive\VRLiveNative.
 bootstrap/   加载器源码，编译产物 = <VaM>\BepInEx\plugins\VRLiveBootstrap.dll
 dist/        上面两个 DLL 的预编译版本，加一份 doorstop_config.ini
 docs/        原生层设计笔记（NVENC 零拷贝那段走过的弯路）
-tools/       .h265 / .h264 转 mp4 的批处理，手动用
+tools/       .h265 / .h264 转 mp4 的批处理，用法见 tools/readme.txt
 ```
 
 `plugin/` 是 VaM 直接加载的那一份；`native/` 和 `bootstrap/` 只负责把原生层塞进进程，
