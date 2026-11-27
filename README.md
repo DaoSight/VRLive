@@ -14,6 +14,10 @@ LilyRender360 shader（MIT）。许可见文末。
 
 ## 安装
 
+最省事的方式：把 `Release/v1.4.1.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
+包里的路径就是相对根目录排的，两个 DLL、插件本体、转 mp4 的批处理会各自归位，
+不用手动挪任何文件。下面几小节是为什么这么装、装完怎么验。
+
 ### 为什么不能打成 .var 包
 
 VaM 的 `.var` 包只能往 `Custom/` 里放东西。本插件需要加载原生层，原生层必须在
@@ -249,6 +253,7 @@ bootstrap/   加载器源码，编译产物 = <VaM>\BepInEx\plugins\VRLiveBootst
 dist/        上面两个 DLL 的预编译版本，加一份 doorstop_config.ini
 docs/        原生层设计笔记（NVENC 零拷贝那段走过的弯路）
 tools/       .h265 / .h264 转 mp4 的批处理，用法见 tools/readme.txt
+Release/     打包好的 v1.4.1.zip，解压到 VaM 根目录即装好（不改任何路径）
 ```
 
 `plugin/` 是 VaM 直接加载的那一份；`native/` 和 `bootstrap/` 只负责把原生层塞进进程，

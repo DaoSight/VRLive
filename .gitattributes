@@ -17,3 +17,4 @@ tools/convert_to_mp4_noaudio.bat  -text
 # 二进制
 *.dll           binary
 *.shaderbundle  binary
+*.zip           binary
