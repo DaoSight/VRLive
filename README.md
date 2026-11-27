@@ -20,6 +20,9 @@ VaM 的 `.var` 包只能往 `Custom/` 里放东西。本插件需要加载原生
 Unity 建 D3D11 device **之前**就注入进程，所以要走 BepInEx——而 BepInEx 只认根目录的
 `winhttp.dll` 和 `BepInEx/`。`.var` 碰不到这些，只能手动复制原生层文件至相关目录。
 
+C# 那一份本身放进 `.var` 是可行的，但原生层必须手动放，两种安装方式并存只会更难交代，
+所以整个插件统一手动安装。
+
 ### 需要先有 BepInEx
 
 BepInEx **5.4.23.6**（x64，Unity Mono 版），带 UnityDoorstop 4.6。装好之后 VaM 根目录应该有：
