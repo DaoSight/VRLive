@@ -4,7 +4,7 @@
 *.cs        text
 *.shader    text
 *.cginc     text
-*.md        text
+*.md        text eol=lf
 *.json      text
 
 # Windows 批处理必须 CRLF
