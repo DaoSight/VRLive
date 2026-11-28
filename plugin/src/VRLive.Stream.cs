@@ -275,6 +275,12 @@ namespace VrLive
         void StreamUpdateStat()
         {
             if (streamStat == null) return;
+
+            // 桌面 HUD：问一次原生吞吐，再按最新数字重排两行文字。放在这个
+            // 每秒一次的节流里，不额外占帧时间。
+            PollStreamStat();
+            UpdateHudText();
+
             int target = streamFpsChooser != null ? (int)streamFpsChooser.val : 0;
             // 实测/目标两个数并排放：只显示实测的时候，看不出「是闸门压到 30」
             // 还是「机器只跑得到 30」，两种情况的处置完全不一样。
@@ -563,6 +569,15 @@ namespace VrLive
             streamFpsFrames = 0;
             streamFpsTimer = 0f;
             streamOutFps = 0f;
+            // HUD 的秒差基准归零：上一轮残留的字节数会让第一次采样算出个假数。
+            hudStatBase = false;
+            hudStatHttpBytes = 0;
+            hudStatFileBytes = 0;
+            hudStatSampleTime = Time.unscaledTime;
+            hudRealMbps = -1f;
+            // 立刻把 HUD 打出来，别等第一次每秒刷新：开流那一下必须能看到
+            // 「相机确实起来了」，晚一秒的反馈在手感上完全是两回事。
+            UpdateHudText();
             // 闸门累加器归零：上一轮残留的半格不该算进这一轮
             gateAcc = 0.0;
             // 别把开流之前渲好的那帧当第一帧推出去
@@ -1027,7 +1042,9 @@ namespace VrLive
             EmitPerfLine("停止耗时 | 总 " + Ms(Time.realtimeSinceStartup - stopT0) + stopTrace);
         }
 
-        // 换输出方式时把帧率拨到那一路该有的值。
+        // 换输出方式时把「这一路该怎么拍」的三个参数一起拨过去：帧率、单眼
+        // 分辨率、立体模式。三项都是同一套逻辑 —— 换路线等于重新选一次，
+        // 用户手调过的值会被覆盖。
         //
         // 为什么两条路不一样，而不是统一用一个数：
         //   存文件：时间基准是 Time.captureFramerate（timeline 按 VaM 设置里的帧率
@@ -1047,6 +1064,16 @@ namespace VrLive
             int eyeWant = streamHttp ? STREAM_EYE_STREAM : STREAM_EYE_FILE;
             if (streamEyeSizeChooser != null && ((int)streamEyeSizeChooser.val & ~1) != eyeWant)
                 streamEyeSizeChooser.val = eyeWant;
+
+            // 立体模式同理：推流 1 面（36fps 下 5 面渲不完）、存文件 5 面（不限
+            // 实时，画质优先）。赋值会走回调，stereoMode / myNeedSetup 一起更新。
+            // 手动选的档会被覆盖，规则跟上面两个一样：换路线 = 重新选一次。
+            if (stereoModeUI != null)
+            {
+                string stereoWant = STEREOMODE_NAMES[streamHttp ? STEREO_SINGLE140 : STEREO_STATIC];
+                if (stereoModeUI.val != stereoWant)
+                    stereoModeUI.val = stereoWant;
+            }
 
             RefreshBitrateInfo();
         }

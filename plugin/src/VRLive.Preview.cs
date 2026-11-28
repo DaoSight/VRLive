@@ -35,6 +35,9 @@ namespace VrLive
         RenderTextureFormat renderTextureFormat = RenderTextureFormat.ARGB32;
         private int renderModeIdx = DEFAULT_RENDERMODE_IDX;
         private int stereoMode = STEREO_STATIC;
+        // 「立体模式」下拉本身。提成字段是为了让 ApplyTargetDefaults 能在换
+        // 输出方式时把默认档拨过去（原先它是 BuildUI 里的局部变量）。
+        JSONStorableStringChooser stereoModeUI;
         private float ipd = DEFAULT_IPD;
         private int frameCounter = 0;
         private static int frameRateInt = 60;
@@ -207,11 +210,13 @@ namespace VrLive
         bool streamFlipV = true;      // 画面上下颠倒就把这个取反
         JSONStorableBool streamFlipChooser;
 
-        // 「隐藏其他相机」：纯手动开关，勾上就把所有直接画到屏幕的相机停掉
-        // （只留 UI）。渲染到 RenderTexture 的相机一律不动 —— 相机用的
-        // renderCam 和预览相机都属于这一类，停了就等于停相机。
+        // 「隐藏其他相机」：纯手动开关，勾上就把所有直接画到屏幕的相机停掉。
+        // 渲染到 RenderTexture 的相机一律不动 —— 相机用的 renderCam 和预览相机
+        // 都属于这一类，停了就等于停相机。
         // 列表存的是被我们关掉的相机，取消勾选时按原样恢复。
         JSONStorableBool hideOtherCamsChooser;
+        // 隐藏其他相机时是否留住 UI 层。细节和已知副作用见 SetOtherCamerasHidden。
+        JSONStorableBool keepUiOnHideChooser;
         // 鼠标转向 2026-11-23 晚已删：真机拖一次就延时半秒，体验极差，而且播放端
         // 还得跟着手动转，两头不对齐。改成固定视角 + 三档 FOV 滑块。
         JSONStorableFloat singleFovChooser;
@@ -866,6 +871,52 @@ namespace VrLive
 
         // 只关「直接渲染到屏幕」的相机。targetTexture != null 的一律放过 ——
         // 相机的 renderCam 和预览相机都渲染到 RenderTexture，关掉等于停相机。
+        //
+        // 「保留 UI」的做法（2026-11-29 第三次改）：对每台相机**只做减法**，
+        // 掩码与 UI 层取交集，场景层丢掉、原有的 UI 层原样留着；绝不加法。
+        // 之前两版都错在加法上：
+        //   v1 把掩码整体改写成 1<<UI —— 等于把本来不认 UI 的相机改造成认 UI 的，
+        //      ScreenUICamera 于是把同一张画布从自己的机位又画了一遍（那块倾斜的副本）；
+        //   v2 只认「纯 UI 相机」放过、场景相机清零 —— 桌面 UI 在 UI(5) 层上，
+        //      是 MonitorRig 画的，清零就连它一起灭了（实测「桌面上什么都没有了」）。
+        //
+        // 真机实测的三台相机（2026-11-29）：
+        //   ScreenCameraClear depth=-1 mask=0x00000000  只清屏
+        //   MonitorRig        depth= 2 mask=0xF77FFFFF  剔掉 Player(27) 和 ScreenUI(23)
+        //   ScreenUICamera    depth=10 mask=0x00800000  只认 ScreenUI(23)
+        // 层表：UI=5 / LoadUI=22 / ScreenUI=23 / GUI=24（注意不是 18/19/20，那是我
+        // 一开始按字符串顺序数出来的错值，真正的表在 VaM_Data/globalgamemanagers 里）。
+        // 所以 MonitorRig & uiMask = 5|22|24 = 0x01400020：桌面面板（层 5）留下、
+        // 场景全灭；ScreenUI(23) 本来就是 ScreenUICamera 专管，MonitorRig 不认它。
+        static readonly string[] UI_LAYER_NAMES = { "UI", "LoadUI", "ScreenUI", "GUI" };
+
+        static int UiLayerMask()
+        {
+            int m = 0;
+            for (int i = 0; i < UI_LAYER_NAMES.Length; i++)
+            {
+                int l = LayerMask.NameToLayer(UI_LAYER_NAMES[i]);
+                if (l >= 0) m |= 1 << l;
+            }
+            return m;
+        }
+
+        // 掩码是 32 位，全选在 int 里就是 -1；按 8 位十六进制写才不会看成负数
+        static string MaskHex(int m)
+        {
+            return "0x" + m.ToString("X8");
+        }
+
+        // 相机清单必须真进 output_log.txt：
+        //   SilentLog 被 DEBUG_LOG 挡着（默认 false），走它是空函数；
+        //   SuperController.LogMessage 会往游戏内的消息条刷，一次隐藏刷五六条没法看。
+        // 所以直接 Debug.Log，前缀跟性能采样一样用 "VRLive |"。
+        static void CamLog(string s)
+        {
+            try { UnityEngine.Debug.Log("VRLive | " + s); }
+            catch (Exception) { }
+        }
+
         void SetOtherCamerasHidden(bool hide)
         {
             if (hide)
@@ -873,6 +924,10 @@ namespace VrLive
                 // 每次重新扫一遍，不假设上次的列表还成立（VaM 会动态增删相机）
                 hiddenCams.Clear();
                 hiddenCamsMask.Clear();
+
+                int uiMask = UiLayerMask();
+                bool keepUi = keepUiOnHideChooser != null && keepUiOnHideChooser.val;
+
                 // 这三台碰不得：
                 //   previewCamera / renderCam —— 我们自己的，targetTexture 虽然一般
                 //     不为空，但在 Setup 跑起来之前是空的，那时正好在遍历窗口里；
@@ -881,18 +936,37 @@ namespace VrLive
                 //     而且 VaM 自己的截图也会跟着瞎。
                 Camera hiResCam = SuperController.singleton != null
                     ? SuperController.singleton.hiResScreenshotCamera : null;
+
+                int kept = 0;
                 foreach (Camera c in Camera.allCameras)
                 {
                     if (c == null || c.targetTexture != null) continue;
                     if (c == previewCamera || c == renderCam || c == hiResCam) continue;
+
+                    int orig = c.cullingMask;
+
+                    // 只做减法：与 UI 层求交。本来不认 UI 的相机交集是 0（全灭），
+                    // 认 UI 的相机只丢掉场景层。交集等于原掩码 → 这台根本不用动。
+                    int newMask = keepUi ? (orig & uiMask) : 0;
+                    if (newMask == orig)
+                    {
+                        kept++;
+                        CamLog("cam \"" + c.name + "\" depth=" + c.depth + " mask=" + MaskHex(orig)
+                            + " → 不动（本来就只有 UI 层）");
+                        continue;
+                    }
+
                     hiddenCams.Add(c);
-                    hiddenCamsMask.Add(c.cullingMask);
-                    // 用 cullingMask 置 0 而不是 enabled=false：相机照常 clear，
-                    // 只是什么都不画。Overlay 画布类型的 UI 不经过相机，能留下来；
-                    // 就算 UI 挂在这台相机上，也不会留下上一帧的残影。
-                    c.cullingMask = 0;
+                    hiddenCamsMask.Add(orig);
+                    // 改 cullingMask 而不是 enabled=false：相机照常 clear，
+                    // 只是少画几层。留着 enabled 的好处是不会在 UI 上留上一帧
+                    // 的残影，也不用担心被我们自己重新 enable 回来。
+                    c.cullingMask = newMask;
+                    CamLog("cam \"" + c.name + "\" depth=" + c.depth + " mask=" + MaskHex(orig)
+                        + " → " + MaskHex(newMask) + (newMask == 0 ? "（隐藏）" : "（只留 UI 层）"));
                 }
-                SilentLog("VRLive: 已隐藏 " + hiddenCams.Count + " 台相机（按 ESC 恢复）");
+                CamLog("隐藏场景：改动 " + hiddenCams.Count + " 台，未动 " + kept
+                    + " 台（共 " + Camera.allCamerasCount + " 台，按 ESC 恢复）");
             }
             else
             {

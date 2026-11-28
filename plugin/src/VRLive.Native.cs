@@ -471,6 +471,10 @@ namespace VrLive
                             || request.StartsWith("SRC") || request.StartsWith("PROBE")
                             || request.StartsWith("SHARE") || request.StartsWith("PTR"))
                             lineMs = 30000;
+                        // STAT 是每秒一次的采样，跑在主线程上：正常回包是微秒级，
+                        // 万一不回也只该卡半秒而不是四秒 —— 四秒的卡顿会被当成
+                        // 「VaM 死了」，而它只是为了给 HUD 补一个数字。
+                        else if (request.StartsWith("STAT")) lineMs = 800;
                         // 服务器每次连上来都先发一行 HELLO，它不算回复，也不占 maxLines 额度 ——
                         // 之前 FEED 传 1 行，结果整份额度被 HELLO 吃掉，读到的永远是握手行。
                         for (int i = 0; i < maxLines + 8 && got < maxLines; i++)
@@ -492,7 +496,10 @@ namespace VrLive
                                 // 但这里认不出是「最后一行」，于是继续等下一行，一直等满
                                 // NATIVE_LINE_DEADLINE_MS(4s) —— 「开始按钮慢 4 秒」的真因。
                                 // AUDIOCLOSE 那 4 秒也是同一个漏网（当时误判成原生不回包）。
-                                || line.StartsWith("AUDIOOK") || line.StartsWith("AUDIOCOK"))
+                                || line.StartsWith("AUDIOOK") || line.StartsWith("AUDIOCOK")
+                                // STATOK 同理：漏了它，每秒一次的吞吐采样会白等满
+                                // 4 秒超时，桌面 HUD 的数字永远比实际晚四秒。
+                                || line.StartsWith("STATOK"))
                                 break;
                         }
                         return sb.ToString().TrimEnd('\n');

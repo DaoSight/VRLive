@@ -101,14 +101,21 @@ namespace VrLive
                 UpdateStreamButton();   // 关掉总开关时把「▶ 开始」一起置灰
             };
 
-            // ===================== 2. 播放 / 停止 =====================
+            // ===================== 2. 显示预览窗口 =====================
+            // 只管「桌面右下角那块预览画面画不画」，跟渲染管线无关（那是上面那个
+            // 渲染总开关）。勾上就一直画，不管当前选中的是不是本插件依附的 atom；
+            // 不勾就完全不画 —— 原来那版是「常开」，不勾还得切走 atom 才消失，
+            // 语义绕，改成直白的开关。
+            previewStaysOpenChooser = Utils.SetupToggle(this, "显示预览窗口", true, false);
+
+            // ===================== 3. 播放 / 停止 =====================
             // 合成一个按钮，文字随状态变。两个 Action 仍然分开注册，
             // 热键和 VaM 的触发器照旧能分别调用。
             Utils.SetupAction(this, "开始相机", StreamStart);
             Utils.SetupAction(this, "停止相机", StreamStop);
             streamToggleButton = Utils.SetupButton(this, "▶ 开始", ToggleStreamFromUi, false);
 
-            // ===================== 3. 状态两行 + 复制 =====================
+            // ===================== 4. 状态两行 + 复制 =====================
             // 第一行：帧率 / 尺寸 / 已送帧数
             // 第二行：推流地址，或存文件的目录（只到目录，不带文件名）
             streamStat = new JSONStorableString("StreamStat", "");
@@ -125,7 +132,7 @@ namespace VrLive
             Utils.SetupButton(this, "复制地址", CopyStreamTarget, false);
             RefreshStreamTargetLines();
 
-            // ===================== 4. 输出方式（二选一） =====================
+            // ===================== 5. 输出方式（二选一） =====================
             streamTargetChooser = Utils.SetupStringChooser(this, "输出方式", STREAM_TARGET_NAMES, 0, false);
             streamTargetChooser.setCallbackFunction += (string v) =>
             {
@@ -143,13 +150,13 @@ namespace VrLive
             Utils.SetupTextInput(this, "直播服务器地址", streamHostChooser, false);
             streamHostChooser.setCallbackFunction += (string v) => { RefreshStreamTargetLines(); };
 
-            // ===================== 5. 开相机时恢复播放 =====================
+            // ===================== 6. 开相机时恢复播放 =====================
             // 勾上：开始相机时如果 VaM 处于冻结（主界面的 freeze），先解冻；
             // 停止相机时再冻结回去（只在开流前确实是冻结状态时才冻回去，
             // 跟 Eosin 原插件的 unfrozeOnStart 一个路子）。
             // 控件在面板底部的「开关」区（BuildUI 末尾统一创建）。
 
-            // ===================== 6. 预览组 =====================
+            // ===================== 7. 预览组 =====================
             // 「VR相机切换为预览模式」：勾上 = 预览走平面透视（每眼 1 遍），
             // 不勾 = 走 cubemap 全景（每眼 5 遍）。默认勾着省资源；
             // 开始相机时自动取消（相机必须要 cubemap），结束后还原。
@@ -158,7 +165,7 @@ namespace VrLive
             RegisterFloat(streamPlanarFovChooser);
             CreateSlider(streamPlanarFovChooser, true);
 
-            // ===================== 7. 相机参数 =====================
+            // ===================== 8. 相机参数 =====================
             // 相机角分辨率（像素/度）。**这是所有渲染源唯一的尺寸旋钮**：
             // 宽 = 水平 FOV × 这个值，高 = 宽 ÷ (tanH/tanV)（相机 aspect 必须
             // 与视锥一致，否则画面拉扁）。方形视锥时它就等于垂直 FOV × 这个值。
@@ -255,7 +262,7 @@ namespace VrLive
             // 没有容器可以放音频。勾着但选了推流时，开流会在日志里说明一句然后跳过。
             // 「录制音频」勾选框在底部「开关」区。
 
-            // ============ 7.5 Timeline 时间模式 ============
+            // ============ 8.5 Timeline 时间模式 ============
             // 先扫一遍再建控件：这一块的高度是按条数算的，控件建完再改高度要多绕一圈。
             //
             // 先用自己探一下 TypeDescriptor 在这套沙箱里能不能跑 —— 我们是 MVRScript，
@@ -283,12 +290,20 @@ namespace VrLive
             Utils.SetupButton(this, "全部设置为real time", TimelineAllRealTime, false);
             Utils.SetupButton(this, "全部设置为 game time", TimelineAllGameTime, false);
 
-            // ===================== 8. 基础 =====================
+            // ===================== 9. 基础 =====================
             // 渲染模式只留 VR180 / VR360 立体：相机只认立体，平面预览另有开关。
             JSONStorableStringChooser renderModeChooser = Utils.SetupStringChooser(this, "渲染模式", RENDERMODE_NAMES_SHORT, 0, true);
             // 立体模式只剩三档：每眼 5 面（立方图，全向准确）、每眼 2 面（分段
             // 球面，重场景明显更快）、每眼 1 面（一遍，正前方一个方形窗口）。
-            JSONStorableStringChooser stereoModeChooser = Utils.SetupStringChooser(this, "立体模式", STEREOMODE_NAMES_SHORT, 0, true);
+            // 默认档跟着输出方式走（2026-11-29）：
+            //   推流 —— 每眼1面。推流帧率定在 36，5 面 ×2 眼一帧要渲十遍，
+            //     那张卡上根本跑不到 36；1 面只渲两遍，是唯一能填满帧率的档。
+            //   存文件 —— 每眼5面。那条路不限实时，一帧可以慢慢渲，画质优先，
+            //     而且立方图是全向准确的，不存在「转头看到黑边」。
+            // 初值在这里定一次；之后换输出方式时由 ApplyTargetDefaults 跟着拨，
+            // 跟帧率、单眼分辨率是同一个路子。
+            stereoModeUI = Utils.SetupStringChooser(this, "立体模式", STEREOMODE_NAMES_SHORT,
+                streamHttp ? STEREO_SINGLE140 : STEREO_STATIC, true);
             // 单眼 1 面档的 FOV，紧跟「立体模式」下面，瞳距之前 ——
             // 这两个是同一个话题（这一档怎么拍），瞳距是所有档通用的。
             // 滑块连续，SingleFovDeg() 吸附到 90 + 10k，实际只有 90/100/.../170
@@ -326,7 +341,7 @@ namespace VrLive
             RegisterStringChooser(focusObject);
             CreateFilterablePopup(focusObject, true);
 
-            // ===================== 9. 高级 =====================
+            // ===================== 10. 高级 =====================
             JSONStorableStringChooser frameRateChooser = Utils.SetupStringChooser(this, "目标帧率上限", FRAMERATE_NAMES, DEFAULT_FRAMERATE_IDX, true);
             // 这一组勾选框全部在面板底部的「开关」区统一创建。
             JSONStorableFloat previewSizeChooser = Utils.SetupSliderFloat(this, "预览尺寸（%）", previewSize * 100f, 1f, ((float)(Screen.height * (1 - previewPadding * 3f)) / (float)Screen.width) * 100f, true);
@@ -455,7 +470,7 @@ namespace VrLive
                     backgroundStereoLayout = BG_MONO;
             };
 
-            stereoModeChooser.setCallbackFunction += (string v) =>
+            stereoModeUI.setCallbackFunction += (string v) =>
             {
                 stereoMode = STEREOMODE_NAMES.FindIndex((string entry) => { return entry == v; });
                 if (stereoMode < 0)
@@ -464,6 +479,10 @@ namespace VrLive
                 oldOverlap = -1f;
                 myNeedSetup = true;
             };
+            // 创建时的默认索引不会触发上面这个回调。不补这一下，界面会写着
+            // 「每眼1面」而 stereoMode 还是 0（5 面）—— 开流时按 5 面渲，
+            // 两边对不上，而且没有任何报错。
+            stereoModeUI.setCallbackFunction(stereoModeUI.val);
 
             hideBackgroundColorOnPreviewOnly.setCallbackFunction += (bool v) =>
             {
@@ -630,7 +649,7 @@ namespace VrLive
                 myNeedSetup = true;
             };
 
-            // ===================== 10. 开关（统一收在面板最下方） =====================
+            // ===================== 11. 开关（统一收在面板最下方） =====================
             // 这些勾选框原来散在各组里，跟滑块、下拉混排：调一个数字要跨过三行勾选框，
             // 想找某个开关又得记得它在哪一组。它们都是「一次定好、之后基本不动」的
             // 布尔项，全部收到最下方一列，上面几组就只剩真正需要反复拖的数值。
@@ -643,7 +662,12 @@ namespace VrLive
             shadowBudgetChooser = Utils.SetupStringChooser(this, "录制阴影预算", SHADOW_BUDGET_NAMES, 0, false);
             // VR180 只有前半球有用，四个侧面各有一半落在后半球。打开后
             // 只渲前半球那块，像素省 40%；遍数不变（shadow map 仍按原样重建）。
-            halfFaceChooser = Utils.SetupToggle(this, "只渲染前半球（VR180 省 40% 像素）", false, false);
+            //
+            // 默认勾上（2026-11-29）：VR180 里后半球那一半永远不会出现在画面上，
+            // 白渲一遍纯属浪费。VR360 不受影响 —— RenderCubemap 里的判据是
+            // b180Degrees && !skipSides，渲染模式选 VR360 立体时第一项就是 false，
+            // 这个开关整个不参与（见 VRLive.Stereo.cs 的 useHalfFace）。
+            halfFaceChooser = Utils.SetupToggle(this, "只渲染前半球（VR180 省 40% 像素）", true, false);
             // 录制中改档位要立刻生效：先还回原值再按新档重设，否则用户拖着
             // 滑块看帧率，怎么改都不动，只会以为这个控件坏了。
             shadowBudgetChooser.setCallbackFunction += (string v) =>
@@ -667,7 +691,6 @@ namespace VrLive
             previewAudioFromCamPos = Utils.SetupToggle(this, "从相机位置预览音频", true, false);
             crosshairChooser = Utils.SetupToggle(this, "准星", false, false);
             leaveEmptySphereVisible = Utils.SetupToggle(this, "空物体与目标保持可见", true, false);
-            previewStaysOpenChooser = Utils.SetupToggle(this, "预览窗口常开", true, false);
 
             // 两个回调必须跟着控件走：注册时字段已经有了，放回原来的位置会 NRE
             // （原来它们在 BuildUI 中段执行，那时字段还是 null）。
@@ -699,6 +722,29 @@ namespace VrLive
             leaveEmptySphereVisible.setCallbackFunction += (bool b) =>
             {
                 SyncSelectionVisibility();
+            };
+
+            // ===================== 12. 最下方：隐藏相机时保留 UI =====================
+            // 位置是刻意的：它是「隐藏其他相机」（面板最顶上那一项）的补充开关，
+            // 但两者中间隔着几十个控件，硬凑在一起会把「开工前先定」那组的顺序
+            // 打乱。放在最下方 —— 左列最后一个控件。
+            //
+            // 默认勾上：隐藏相机是为了让桌面上看不见场景，不是为了看不见面板。
+            // 机制（2026-11-29 定稿）：每台屏幕相机的掩码跟 UI 层**取交集** ——
+            // 场景层丢掉、原有的 UI 层留着，绝不新增。桌面面板在 UI(5) 层上，
+            // 由 MonitorRig 画，交集之后它留下、场景全灭。
+            // 前两版都错在"加法"：把掩码整体改写成 1<<UI，等于让本来不认 UI 的
+            // ScreenUICamera 也画 UI 层，它就把同一张画布从自己机位又画了一遍。
+            // 取消勾选就退回老行为（所有屏幕相机一律清零，只留本插件面板）。
+            keepUiOnHideChooser = Utils.SetupToggle(this, "隐藏其他相机时保留UI", true, false);
+            keepUiOnHideChooser.setCallbackFunction += (bool v) =>
+            {
+                // 已经在隐藏状态下改这个值要立刻重算掩码，否则得等下次重新勾选。
+                if (hideOtherCamsChooser != null && hideOtherCamsChooser.val)
+                {
+                    SetOtherCamerasHidden(false);
+                    SetOtherCamerasHidden(true);
+                }
             };
         }
 
@@ -849,6 +895,169 @@ namespace VrLive
                 + (lastBitrateNote != null ? "\n" + lastBitrateNote : "");
             bitrateInfo.val = text;
             ResizeBitrateInfoUi(text);
+        }
+
+        // ===================== 桌面右下角 HUD =====================
+        //
+        // 开流期间在显示器右下角打两行小字：画幅 / 实时帧率 / 实际吞吐，
+        // 第二行是推流地址（存文件时是目录）。停流立刻消失。
+        //
+        // 为什么用 OnGUI 而不是往面板上加控件：要的不是「面板上多一个数字」，
+        // 而是「全屏的时候不用回头找面板」。OnGUI 画在最后、不占面板高度，
+        // 而且不受「隐藏其他相机」影响 —— 那条清的是相机的 cullingMask，
+        // IMGUI 根本不经过相机。
+        string hudText1 = "";
+        string hudText2 = "";
+        GUIStyle hudStyle;
+        // HUD 抛异常只报一次，避免每帧刷日志
+        bool hudErrorLogged;
+        // 原生 STAT 的差分基准
+        long hudStatHttpBytes, hudStatFileBytes;
+        float hudStatSampleTime;
+        bool hudStatBase;
+        // 老 DLL 不认 STAT。一旦确认就永久停用这条采样，否则每秒白等一次超时。
+        bool hudStatUnsupported;
+        // 实际吞吐（Mbps）。负数 = 这一秒还没算出有效值。
+        float hudRealMbps = -1f;
+
+        // 每秒一次：问原生要累计发出的字节，跟上一秒做差算实际速率。
+        //
+        // 为什么要问原生：C# 这边只知道「往编码器喂了多少帧」，不知道编码器
+        // 吐了多少字节、发出去多少 —— FEED 是只写不读的。设定 100Mbps 实际
+        // 跑 27Mbps 这种事，只有原生的字节数能看出来。
+        void PollStreamStat()
+        {
+            if (!streamOn || hudStatUnsupported) return;
+
+            string resp = null;
+            try { resp = NativeCommand("STAT", 1); }
+            catch (Exception) { return; }   // 通道这次不通，下一秒再试
+
+            if (resp == null || !resp.StartsWith("STATOK "))
+            {
+                // 老 DLL 回 "ERR 100 unknown command"。这条要一次判死：脚本和
+                // dll 不是同一版是常态，不能让它变成每秒一次的卡顿。
+                hudStatUnsupported = true;
+                SilentLog("VRLive: 原生层没有 STAT 命令（dll 是旧版），HUD 改用设定码率");
+                return;
+            }
+
+            string[] t = resp.Split(' ');
+            long hb, fb;
+            int mode;
+            if (t.Length < 4) return;
+            if (!long.TryParse(t[1], out hb)) return;
+            if (!long.TryParse(t[2], out fb)) return;
+            if (!int.TryParse(t[3], out mode)) return;
+
+            float now = Time.unscaledTime;
+            float dt = now - hudStatSampleTime;
+            if (hudStatBase && dt > 0.2f)
+            {
+                // 负数是原生 START 时归零造成的（同一个基准不会跨会话），
+                // 直接当 0，别让它算出一个天文数字打到屏幕上。
+                long db = (mode == 1) ? (hb - hudStatHttpBytes) : (fb - hudStatFileBytes);
+                if (db < 0) db = 0;
+                hudRealMbps = (float)(db * 8.0 / dt / 1e6);
+            }
+            hudStatHttpBytes = hb;
+            hudStatFileBytes = fb;
+            hudStatSampleTime = now;
+            hudStatBase = true;
+        }
+
+        void UpdateHudText()
+        {
+            if (!streamOn)
+            {
+                hudText1 = "";
+                hudText2 = "";
+                return;
+            }
+
+            int eye = streamEyeSize > 0 ? streamEyeSize : 0;
+            // 帧率：实测优先，一个 0 都没有的时候（刚开流那半秒）退回目标值 ——
+            // 显示 "0.0 fps" 比显示目标值更误导。
+            float fps = streamOutFps > 0.05f ? streamOutFps
+                : (streamFpsChooser != null ? streamFpsChooser.val : 0f);
+
+            if (streamHttp)
+            {
+                string rate = hudRealMbps >= 0f
+                    ? hudRealMbps.ToString("F1") + " Mbps"
+                    : "设定 " + streamMbps + " Mbps";
+                hudText1 = (eye * 2) + "x" + eye + "   " + fps.ToString("F1")
+                    + " fps   " + rate;
+                hudText2 = "http://" + GetLiveHost() + "/" + STREAM_URL_PATH;
+            }
+            else
+            {
+                int qp = Mathf.Clamp((int)(fileQpChooser != null ? fileQpChooser.val : 22f), 16, 34);
+                string rate = hudRealMbps >= 0f
+                    ? hudRealMbps.ToString("F1") + " Mbps 写盘"
+                    : "";
+                hudText1 = (eye * 2) + "x" + eye + "   " + fps.ToString("F1")
+                    + " fps   QP " + qp + (rate.Length > 0 ? "   " + rate : "");
+                hudText2 = GetVAMPath() + "/Saves/VrLive";
+            }
+        }
+
+        // HUD 在屏幕底部实际占掉的高度（两行字 + 底边距 + 和预览窗口之间的缝）。
+        // 预览窗口算位置时要减掉这块，否则它的右下角正好压在 HUD 上，
+        // 只露出右边一条缝（2026-11-29 实机截图确认）。
+        float HudBottomReserve()
+        {
+            int fs = Mathf.Max(12, Mathf.RoundToInt(Screen.height / 90f));
+            float lineH = fs + 6f;
+            return lineH * 2f + 6f + 10f + 8f;
+        }
+
+        // 只在 Repaint 里画：其它事件阶段调 DrawTexture 会报
+        // "DrawTexture can only be called in Repaint events"。
+        void DrawDesktopHud()
+        {
+            if (!streamOn || string.IsNullOrEmpty(hudText1)) return;
+            if (Event.current == null || Event.current.type != EventType.Repaint) return;
+
+            if (hudStyle == null)
+            {
+                // GUI.skin 在 OnGUI 里应该是有效的；真为 null 也不该把整块 HUD
+                // 拖死，退到空 style + 内置 Arial。
+                GUIStyle src = GUI.skin != null ? GUI.skin.label : null;
+                hudStyle = src != null ? new GUIStyle(src) : new GUIStyle();
+                hudStyle.fontStyle = FontStyle.Normal;
+                hudStyle.wordWrap = false;
+                hudStyle.alignment = TextAnchor.MiddleRight;
+                hudStyle.normal.textColor = Color.white;
+                if (hudStyle.font == null)
+                {
+                    Font f = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                    if (f != null) hudStyle.font = f;
+                }
+            }
+
+            // 字号跟随窗口高度：1080p 是 12px，1440p 16，2160p 24。
+            // 固定 12px 在 4K 上等于针尖大的白点，容易被当成没有。
+            int wantFs = Mathf.Max(12, Mathf.RoundToInt(Screen.height / 90f));
+            if (hudStyle.fontSize != wantFs) hudStyle.fontSize = wantFs;
+
+            float w1 = hudStyle.CalcSize(new GUIContent(hudText1)).x;
+            float w2 = hudStyle.CalcSize(new GUIContent(hudText2)).x;
+            float w = Mathf.Max(Mathf.Max(w1, w2), 160f) + 16f;
+            float lineH = wantFs + 6f;
+            float h = lineH * 2f + 6f;
+            Rect box = new Rect(Screen.width - w - 10f, Screen.height - h - 10f, w, h);
+
+            // 底色用内置 whiteTexture + GUI.color：半透明黑，白字压在亮画面上
+            // 也看得清。semiTex 是 1x1 自建纹理，换场景时被 Destroy 过就为 null，
+            // 传 null 给 DrawTexture 会抛，一抛整块 HUD 连字一起消失。
+            Color oldColor = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.6f);
+            GUI.DrawTexture(box, Texture2D.whiteTexture);
+            GUI.color = oldColor;
+
+            GUI.Label(new Rect(box.x + 6f, box.y + 3f, w - 12f, lineH), hudText1, hudStyle);
+            GUI.Label(new Rect(box.x + 6f, box.y + 3f + lineH, w - 12f, lineH), hudText2, hudStyle);
         }
 
         // 停流或启动失败后，把「VR相机切换为预览模式」还原成用户原来的勾选。

@@ -806,8 +806,24 @@ namespace VrLive
 
         void OnGUI()
         {
-            if (!previewStaysOpenChooser.val && !bRendering && containingAtom.mainController != SuperController.singleton.GetSelectedController())
-                return;
+            // HUD 放在所有早退之前：它只跟「相机开没开」有关，跟选没选中这个
+            // atom、预览窗口开没开都无关 —— 开流时人在别的 atom 上操作很正常。
+            try { DrawDesktopHud(); }
+            catch (Exception e)
+            {
+                // 只报第一次：真抛的话每帧一条会把日志刷爆，而第一条就够定位。
+                if (!hudErrorLogged)
+                {
+                    hudErrorLogged = true;
+                    try { UnityEngine.Debug.Log("VRLive | HUD 异常（只报第一次）：" + e); } catch (Exception) { }
+                }
+            }
+
+            // 只看这一个开关：勾了就画，不勾就不画，跟当前选中哪个 atom 无关。
+            // 原来还夹着「atom 是否被选中」和 bRendering（从 VRRenderer 抄来的
+            // 死字段，全文只赋过 false），于是"取消勾选后要切走 atom 才消失"，
+            // 语义绕得没人猜得到。
+            if (!previewStaysOpenChooser.val) return;
             if (previewChooser.val && Event.current.type.Equals(EventType.Repaint) && previewTex != null)
             {
                 int width = previewTex.width;
@@ -816,7 +832,12 @@ namespace VrLive
                 Rect previewRect;
                 float barHeight = 18;
 
-                previewRect = new Rect(Screen.width - width - pad, Screen.height - height - pad, width, height);
+                // 开流时 HUD 占着屏幕最下面两行，预览窗口整体上移给它让位；
+                // 停流后 HUD 消失，窗口回到底边（不常驻上移，免得挡住上面）。
+                float hudReserve = streamOn ? HudBottomReserve() : 0f;
+                float previewY = Screen.height - height - pad - hudReserve;
+                if (previewY < pad) previewY = pad;   // 窗口太高时别顶出屏幕上沿
+                previewRect = new Rect(Screen.width - width - pad, previewY, width, height);
                 GL.sRGBWrite = true;
 
                 Texture backgroundTexture;

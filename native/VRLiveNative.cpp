@@ -1425,6 +1425,18 @@ struct VrlStream
 
 static VrlStream g_st;
 
+// ---- 实时吞吐统计（给 C# 的桌面 HUD 用）--------------------------------
+//
+// 为什么不复用 g_st.httpBytes：那个是「本次连接已发字节」，新播放器一接上
+// 就归零（见 VrlHttpThread 里 g_st.httpBytes = 0）。HUD 每秒取一次做差分，
+// 一归零就会算出个天文数字。所以另开一对累计量，跨重连不清、只在 START
+// 时归零。
+//
+// 用 Interlocked 加而不是 +=：写文件的在编码线程、发分片的在 HTTP 线程、
+// 读的在控制线程，三边不是同一个线程。
+static volatile LONG64 g_totalHttpBytes;
+static volatile LONG64 g_totalFileBytes;
+
 static DWORD WINAPI VrlEncThread(LPVOID);
 static void VrlHttpStop();
 
@@ -1878,6 +1890,7 @@ static void VrlLiveTsSend(const unsigned char* d, unsigned n, int key)
         sent += r;
     }
     g_st.httpBytes += n;
+    InterlockedAdd64(&g_totalHttpBytes, (LONG64)n);
     g_st.httpTick = GetTickCount();
     ReleaseSRWLockExclusive(&g_sendLock);
 }
@@ -2452,11 +2465,16 @@ static void VrlOutWrite(const void* data, unsigned size)
             sent += n;
         }
         g_st.httpBytes += size;
+        InterlockedAdd64(&g_totalHttpBytes, (LONG64)size);
         g_st.httpTick = GetTickCount();
         return;
     }
 
-    if (g_st.f) fwrite(data, 1, size, g_st.f);
+    if (g_st.f)
+    {
+        fwrite(data, 1, size, g_st.f);
+        InterlockedAdd64(&g_totalFileBytes, (LONG64)size);
+    }
 }
 
 // 阻塞 socket 的 send 也不保证一次把 n 字节都塞进去，尤其是十几 MB 的分片。
@@ -2570,6 +2588,7 @@ static DWORD WINAPI VrlHttpThread(LPVOID)
             Log("HTTP seg%u %uKB %lums %.0fMbps%s", want, sg->len / 1024, dt,
                 (double)sg->len * 8.0 / (double)dt / 1000.0, sndOk ? "" : " (send failed)");
             g_st.httpBytes += sg->len;
+            InterlockedAdd64(&g_totalHttpBytes, (LONG64)sg->len);
             g_st.httpTick = GetTickCount();
 
             closesocket(c);
@@ -3336,6 +3355,10 @@ static int VrlStreamStart(int w, int h, int mbps, int mode, int codec, int fps, 
         VrlStreamClose();
         return -11;
     }
+
+    // HUD 的差分基准：每开一次流从零算起。
+    InterlockedExchange64(&g_totalHttpBytes, 0);
+    InterlockedExchange64(&g_totalFileBytes, 0);
 
     Log("stream start: %dx%d %dMbps HEVC, 2 buffers, enc session deferred to SRC", w, h, mbps);
     sprintf_s(out, cap, "HEVC %dx%d %dMbps session-pending", w, h, mbps);
@@ -4908,6 +4931,15 @@ static void ServeClient(SOCKET client)
             Log("STOP rc=%d %s", rc, msg);
             if (rc == 0) SendLine(client, "STOPOK %s", msg);
             else SendLine(client, "ERR %d %s", rc, msg);
+        }
+        else if (_stricmp(line, "STAT") == 0)
+        {
+            // 桌面 HUD 用的实时吞吐。只回累计字节，速率由 C# 那边按秒差算 ——
+            // 原生这边不存时间窗，也就不会有「窗口多长」这种需要同步的约定。
+            // outMode 一起回去：C# 拿到 0 就知道该看 fileBytes 而不是 httpBytes。
+            SendLine(client, "STATOK %llu %llu %d",
+                (unsigned long long)g_totalHttpBytes,
+                (unsigned long long)g_totalFileBytes, g_st.outMode);
         }
         else if (_strnicmp(line, "PROBE ", 6) == 0)
         {
