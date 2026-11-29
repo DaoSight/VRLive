@@ -76,18 +76,27 @@ namespace VrLive
         {
             Utils.OnInitUI(CreateUIElement);
 
+            // ===================== -1. 界面语言（最顶上） =====================
+            // 只翻显示层：控件标题走 UIDynamic.label，下拉选项走 displayChoices。
+            // storable 的 name 和 choices 一个字都不动，所以老场景的设置全保留。
+            // 默认英文 —— VaM 本身是英文软件，Hub 上的读者也是英文用户。
+            uiLangChooser = SetupChooserLoc("界面语言", LANG_NAMES, LANG_EN, false, "界面语言");
+            uiLangChooser.setCallbackFunction += (string v) => { OnLanguageChanged(); };
+
             // ===================== 0. 隐藏其他相机（置顶） =====================
             // 勾上把直接画到屏幕的相机 cullingMask 清零（只留 UI 那条路走的是另一套），
             // 取消勾选时按原样恢复。ESC 也会恢复。
             // 放在最上面是因为它决定「渲染时桌面上还看不看得到场景」，属于开工前先定的开关。
-            hideOtherCamsChooser = Utils.SetupToggle(this, "隐藏其他相机（ESC 恢复）", false, false);
+            // 显示名比 storable 名短一截：原标签在半宽面板里被截成
+            // "Hide Other Cameras (ESC"，"Cameras" 换成 "Cams" 才放得下。
+            hideOtherCamsChooser = SetupToggleLoc("隐藏其他相机（ESC 恢复）", false, false, "隐藏其他相机（ESC）");
             hideOtherCamsChooser.setCallbackFunction += (bool v) => { SetOtherCamerasHidden(v); };
 
             // ===================== 1. 渲染总开关 =====================
             // 这就是原来的「预览」开关。名字骗人：它管的是整条渲染管线 ——
             // 关掉之后 UpdateVRPreview 不再被调用，equirect 不渲，相机也起不来
             // （点开始只会得到一句「先开渲染总开关」）。所以放到最上面并改名。
-            previewChooser = Utils.SetupToggle(this, "渲染总开关", true, false);
+            previewChooser = SetupToggleLoc("渲染总开关", true, false, "渲染总开关");
             previewChooser.setCallbackFunction += (bool v) =>
             {
                 if (!v && streamOn) StreamStop();
@@ -106,7 +115,7 @@ namespace VrLive
             // 渲染总开关）。勾上就一直画，不管当前选中的是不是本插件依附的 atom；
             // 不勾就完全不画 —— 原来那版是「常开」，不勾还得切走 atom 才消失，
             // 语义绕，改成直白的开关。
-            previewStaysOpenChooser = Utils.SetupToggle(this, "显示预览窗口", true, false);
+            previewStaysOpenChooser = SetupToggleLoc("显示预览窗口", true, false, "显示预览窗口");
 
             // ===================== 3. 播放 / 停止 =====================
             // 合成一个按钮，文字随状态变。两个 Action 仍然分开注册，
@@ -114,6 +123,7 @@ namespace VrLive
             Utils.SetupAction(this, "开始相机", StreamStart);
             Utils.SetupAction(this, "停止相机", StreamStop);
             streamToggleButton = Utils.SetupButton(this, "▶ 开始", ToggleStreamFromUi, false);
+            LocReg(streamToggleButton, "▶ 开始");
 
             // ===================== 4. 状态两行 + 复制 =====================
             // 第一行：帧率 / 尺寸 / 已送帧数
@@ -129,11 +139,12 @@ namespace VrLive
                 line2Ui.text.horizontalOverflow = HorizontalWrapMode.Wrap;
                 line2Ui.text.verticalOverflow = VerticalWrapMode.Overflow;
             }
-            Utils.SetupButton(this, "复制地址", CopyStreamTarget, false);
+            UIDynamicButton copyAddrButton = Utils.SetupButton(this, "复制地址", CopyStreamTarget, false);
+            LocReg(copyAddrButton, "复制地址");
             RefreshStreamTargetLines();
 
             // ===================== 5. 输出方式（二选一） =====================
-            streamTargetChooser = Utils.SetupStringChooser(this, "输出方式", STREAM_TARGET_NAMES, 0, false);
+            streamTargetChooser = SetupChooserLoc("输出方式", STREAM_TARGET_NAMES, 0, false, "输出方式", "Stream (HTTP Live)", "Record to File");
             streamTargetChooser.setCallbackFunction += (string v) =>
             {
                 streamHttp = (v == STREAM_TARGET_NAMES[0]);
@@ -147,7 +158,8 @@ namespace VrLive
             // 换台机器时端口被占就直接在这里改，不用去改代码。
             streamHostChooser = new JSONStorableString("直播服务器地址", GetLanIp() + ":" + DEFAULT_HTTP_PORT);
             RegisterString(streamHostChooser);
-            Utils.SetupTextInput(this, "直播服务器地址", streamHostChooser, false);
+            UIDynamicLabelInput hostUi = Utils.SetupTextInput(this, "直播服务器地址", streamHostChooser, false);
+            if (hostUi != null) LocRegText(hostUi.label, "直播服务器地址");
             streamHostChooser.setCallbackFunction += (string v) => { RefreshStreamTargetLines(); };
 
             // ===================== 6. 开相机时恢复播放 =====================
@@ -163,7 +175,7 @@ namespace VrLive
             // 「VR相机切换为预览模式」勾选框也在底部「开关」区，这里只剩 FOV 滑块。
             streamPlanarFovChooser = new JSONStorableFloat("预览 FOV", 100, 60, 140, true, true);
             RegisterFloat(streamPlanarFovChooser);
-            CreateSlider(streamPlanarFovChooser, true);
+            LocReg(CreateSlider(streamPlanarFovChooser, true), "预览 FOV");
 
             // ===================== 8. 相机参数 =====================
             // 相机角分辨率（像素/度）。**这是所有渲染源唯一的尺寸旋钮**：
@@ -183,7 +195,7 @@ namespace VrLive
             // 超过临界只多出抗锯齿 —— 画布钉死在 22.76 px/度，多出来的源像素全被丢掉。
             angResChooser = new JSONStorableFloat("相机角分辨率", 22f, 10f, 65f, true, true);
             RegisterFloat(angResChooser);
-            CreateSlider(angResChooser, true);
+            LocReg(CreateSlider(angResChooser, true), "相机角分辨率");
             // 尺寸变了就得重建 RT。Setup 里靠比较 oldAngRes 决定重建，但那个比较
             // 只有在 myNeedSetup 被置起的时候才会跑 —— 少了这一句，滑块拖动只会
             // 改面板上的数字，画面一直是旧尺寸，而且没有任何提示。
@@ -198,17 +210,17 @@ namespace VrLive
             // NV_ENC_ERR_INVALID_PARAM、会话当场作废，所以不给这个选项。
             streamEyeSizeChooser = new JSONStorableFloat("相机单眼分辨率", 1920, 480, 4096, true, true);
             RegisterFloat(streamEyeSizeChooser);
-            CreateSlider(streamEyeSizeChooser, true);
+            LocReg(CreateSlider(streamEyeSizeChooser, true), "相机单眼分辨率");
 
             // ============ 码率：默认自动 ============
             // 「这次该开多少」不该是个手感问题。码率 = 整幅像素 × 输出帧率 × bpp，
             // 眼宽一改、帧率一改这个数就变了，靠记忆里的值必然一半时间是错的。
-            streamAutoBitrateChooser = Utils.SetupToggle(this, "码率自动（按分辨率×帧率）", true, false);
-            streamQualityChooser = Utils.SetupStringChooser(this, "画质档位", STREAM_QUALITY_NAMES, 0, false);
+            streamAutoBitrateChooser = SetupToggleLoc("码率自动（按分辨率×帧率）", true, false, "码率自动（按分辨率×帧率）");
+            streamQualityChooser = SetupChooserLoc("画质档位", STREAM_QUALITY_NAMES, 0, false, "画质档位", "Balanced (recommended)", "Compact (-28%)", "Quality (+45%)");
 
             streamMbpsChooser = new JSONStorableFloat("相机码率", 100, 10, 400, true, true);
             RegisterFloat(streamMbpsChooser);
-            CreateSlider(streamMbpsChooser, true);
+            LocReg(CreateSlider(streamMbpsChooser, true), "相机码率");
 
             // ============ 存文件：恒定 QP，码率滑块不参与 ============
             //
@@ -223,7 +235,7 @@ namespace VrLive
             //   24~26 明显小一截，静态场景几乎看不出   28+ 省空间，暗部会起块
             fileQpChooser = new JSONStorableFloat("存文件画质 QP", 22, 16, 34, true, true);
             RegisterFloat(fileQpChooser);
-            CreateSlider(fileQpChooser, true);
+            LocReg(CreateSlider(fileQpChooser, true), "存文件画质 QP");
             fileQpChooser.setCallbackFunction += (float v) => { RefreshBitrateInfo(); };
 
             // 自动档下这个滑块不参与开流，只是保留上次手填的值；实际用多少看下面这行。
@@ -243,7 +255,7 @@ namespace VrLive
             // 恒定输出帧率。36 是实测甜点：P4 预设 enc 10ms，2560 眼宽 GPU 71%。
             streamFpsChooser = new JSONStorableFloat("相机帧率（恒定）", 36, 15, 60, true, true);
             RegisterFloat(streamFpsChooser);
-            CreateSlider(streamFpsChooser, true);
+            LocReg(CreateSlider(streamFpsChooser, true), "相机帧率（恒定）");
             streamFpsChooser.setCallbackFunction += (float v) => { RefreshBitrateInfo(); };
 
             // 上面四个控件的值都齐了，这里补一次初始文字
@@ -287,12 +299,14 @@ namespace VrLive
                 timelineInfoUi.text.horizontalOverflow = HorizontalWrapMode.Wrap;
                 timelineInfoUi.text.verticalOverflow = VerticalWrapMode.Overflow;
             }
-            Utils.SetupButton(this, "全部设置为real time", TimelineAllRealTime, false);
-            Utils.SetupButton(this, "全部设置为 game time", TimelineAllGameTime, false);
+            UIDynamicButton allRealButton = Utils.SetupButton(this, "全部设置为real time", TimelineAllRealTime, false);
+            LocReg(allRealButton, "全部设置为real time");
+            UIDynamicButton allGameButton = Utils.SetupButton(this, "全部设置为 game time", TimelineAllGameTime, false);
+            LocReg(allGameButton, "全部设置为 game time");
 
             // ===================== 9. 基础 =====================
             // 渲染模式只留 VR180 / VR360 立体：相机只认立体，平面预览另有开关。
-            JSONStorableStringChooser renderModeChooser = Utils.SetupStringChooser(this, "渲染模式", RENDERMODE_NAMES_SHORT, 0, true);
+            JSONStorableStringChooser renderModeChooser = SetupChooserLoc("渲染模式", RENDERMODE_NAMES_SHORT, 0, true, "渲染模式", "VR180 Stereo", "VR360 Stereo");
             // 立体模式只剩三档：每眼 5 面（立方图，全向准确）、每眼 2 面（分段
             // 球面，重场景明显更快）、每眼 1 面（一遍，正前方一个方形窗口）。
             // 默认档跟着输出方式走（2026-11-29）：
@@ -302,8 +316,9 @@ namespace VrLive
             //     而且立方图是全向准确的，不存在「转头看到黑边」。
             // 初值在这里定一次；之后换输出方式时由 ApplyTargetDefaults 跟着拨，
             // 跟帧率、单眼分辨率是同一个路子。
-            stereoModeUI = Utils.SetupStringChooser(this, "立体模式", STEREOMODE_NAMES_SHORT,
-                streamHttp ? STEREO_SINGLE140 : STEREO_STATIC, true);
+            stereoModeUI = SetupChooserLoc("立体模式", STEREOMODE_NAMES_SHORT,
+                streamHttp ? STEREO_SINGLE140 : STEREO_STATIC, true, "立体模式",
+                "5 Cams / Eye", "2 Cams / Eye", "1 Cam / Eye (fixed, FOV below)");
             // 单眼 1 面档的 FOV，紧跟「立体模式」下面，瞳距之前 ——
             // 这两个是同一个话题（这一档怎么拍），瞳距是所有档通用的。
             // 滑块连续，SingleFovDeg() 吸附到 90 + 10k，实际只有 90/100/.../170
@@ -313,7 +328,9 @@ namespace VrLive
             //
             // 默认 140：150 在同样一张源图上把视锥展得更开，中心那块被摊薄，
             // 画面中间会糊；140 是「覆盖」和「中心清晰度」都还能看的那一档。
-            singleFovChooser = Utils.SetupSliderFloat(this, "单眼1面FOV", 140f, 90f, 170f, true);
+            // label（storable 名）保留「单眼1面FOV」：它是存档里的键，改名等于把老场景
+            // 的 FOV 丢掉；显示名走 key，跟着上面的 Cam 叫法走。
+            singleFovChooser = SetupSliderLoc("单眼1面FOV", 140f, 90f, 170f, true, "单眼1相机FOV");
             singleFovChooser.setCallbackFunction += (float v) =>
             {
                 float snapped = 90f + Mathf.Round((v - 90f) / 10f) * 10f;
@@ -327,8 +344,8 @@ namespace VrLive
                 oldOverlap = -1f;
                 myNeedSetup = true;
             };
-            JSONStorableFloat ipdChooser = Utils.SetupSliderFloatWithRange(this, "瞳距（毫米）", DEFAULT_IPD, 40, 90, true);
-            JSONStorableStringChooser msaaChooser = Utils.SetupStringChooser(this, "VR 与平面 MSAA", MSAA_NAMES, DEFAULT_MSAA_IDX, true);
+            JSONStorableFloat ipdChooser = SetupSliderLocRange("瞳距（毫米）", DEFAULT_IPD, 40, 90, true, "瞳距（毫米）");
+            JSONStorableStringChooser msaaChooser = SetupChooserLoc("VR 与平面 MSAA", MSAA_NAMES, DEFAULT_MSAA_IDX, true, "VR 与平面 MSAA", "Off", "2x", "4x", "8x");
 
             List<string> sceneAtoms = new List<string>() { "无" };
             foreach (string id in SuperController.singleton.GetAtomUIDs())
@@ -340,11 +357,12 @@ namespace VrLive
             JSONStorableStringChooser focusObject = new JSONStorableStringChooser("相机目标", sceneAtoms, "无", "相机目标（新增 Atom 后请重载插件）");
             RegisterStringChooser(focusObject);
             CreateFilterablePopup(focusObject, true);
+            LocReg(focusObject, "相机目标（新增 Atom 后请重载插件）");
 
             // ===================== 10. 高级 =====================
-            JSONStorableStringChooser frameRateChooser = Utils.SetupStringChooser(this, "目标帧率上限", FRAMERATE_NAMES, DEFAULT_FRAMERATE_IDX, true);
+            JSONStorableStringChooser frameRateChooser = SetupChooserLoc("目标帧率上限", FRAMERATE_NAMES, DEFAULT_FRAMERATE_IDX, true, "目标帧率上限");
             // 这一组勾选框全部在面板底部的「开关」区统一创建。
-            JSONStorableFloat previewSizeChooser = Utils.SetupSliderFloat(this, "预览尺寸（%）", previewSize * 100f, 1f, ((float)(Screen.height * (1 - previewPadding * 3f)) / (float)Screen.width) * 100f, true);
+            JSONStorableFloat previewSizeChooser = SetupSliderLoc("预览尺寸（%）", previewSize * 100f, 1f, ((float)(Screen.height * (1 - previewPadding * 3f)) / (float)Screen.width) * 100f, true, "预览尺寸（%）");
 
             // ===================== 只读状态 =====================
             // 这三个只留 storable、不建控件：它们只在 Setup() / 渲染结束时写一次，
@@ -656,10 +674,10 @@ namespace VrLive
             //
             // 留在原位的三个是开工前必须先定的：隐藏其他相机（决定桌面上看不看得到）、
             // 渲染总开关（关掉连相机都起不来）、码率自动（决定下面码率滑块算不算数）。
-            unpauseVideoOnRenderChooser = Utils.SetupToggle(this, "渲染时恢复视频播放", true, false);
-            streamPlanarSbsChooser = Utils.SetupToggle(this, "VR相机切换为预览模式", true, false);
-            cubemapSkipShadowChooser = Utils.SetupToggle(this, "全景渲染时关闭实时阴影", false, false);
-            shadowBudgetChooser = Utils.SetupStringChooser(this, "录制阴影预算", SHADOW_BUDGET_NAMES, 0, false);
+            unpauseVideoOnRenderChooser = SetupToggleLoc("渲染时恢复视频播放", true, false, "渲染时恢复视频播放");
+            streamPlanarSbsChooser = SetupToggleLoc("VR相机切换为预览模式", true, false, "VR相机切换为预览模式");
+            cubemapSkipShadowChooser = SetupToggleLoc("全景渲染时关闭实时阴影", false, false, "全景渲染时关闭实时阴影");
+            shadowBudgetChooser = SetupChooserLoc("录制阴影预算", SHADOW_BUDGET_NAMES, 0, false, "录制阴影预算", "Full", "Balanced (rough far shadows)", "Cheap (near shadows only)");
             // VR180 只有前半球有用，四个侧面各有一半落在后半球。打开后
             // 只渲前半球那块，像素省 40%；遍数不变（shadow map 仍按原样重建）。
             //
@@ -667,7 +685,7 @@ namespace VrLive
             // 白渲一遍纯属浪费。VR360 不受影响 —— RenderCubemap 里的判据是
             // b180Degrees && !skipSides，渲染模式选 VR360 立体时第一项就是 false，
             // 这个开关整个不参与（见 VRLive.Stereo.cs 的 useHalfFace）。
-            halfFaceChooser = Utils.SetupToggle(this, "只渲染前半球（VR180 省 40% 像素）", true, false);
+            halfFaceChooser = SetupToggleLoc("只渲染前半球（VR180 省 40% 像素）", true, false, "只渲染前半球（VR180 省 40% 像素）");
             // 录制中改档位要立刻生效：先还回原值再按新档重设，否则用户拖着
             // 滑块看帧率，怎么改都不动，只会以为这个控件坏了。
             shadowBudgetChooser.setCallbackFunction += (string v) =>
@@ -679,8 +697,8 @@ namespace VrLive
             // 两条路的产物不一样：存文件是 .h265 + 同名 .wav（录制期间静音），
             // 推流是 AAC 直接混进 TS（不静音，PC 照样外放）。名字里都写上，
             // 免得有人在推流时找不到那根「多出来的线」。
-            recordAudioChooser = Utils.SetupToggle(this, "录制音频（存文件写 WAV，推流混 AAC）", true, false);
-            usePostProcessing = Utils.SetupToggle(this, "使用后处理效果", false, false);
+            recordAudioChooser = SetupToggleLoc("录制音频（存文件写 WAV，推流混 AAC）", true, false, "录制音频（存文件写 WAV，推流混 AAC）");
+            usePostProcessing = SetupToggleLoc("使用后处理效果", false, false, "使用后处理效果");
             // 命令缓冲与我们的渲染方式不兼容：SyncCommandBuffers 搬的是 Camera.main
             // 上同一个实例，5 面 ×2 眼就是每帧跑十遍；而且它只认 Camera.main，主相机
             // 一换就整个人失效。控件先收起来，但 storable 照常注册 —— 存档里已有的值
@@ -688,9 +706,9 @@ namespace VrLive
             useCommandBuffers = new JSONStorableBool("使用命令缓冲效果", false);
             useCommandBuffers.storeType = JSONStorableParam.StoreType.Full;
             RegisterBool(useCommandBuffers);
-            previewAudioFromCamPos = Utils.SetupToggle(this, "从相机位置预览音频", true, false);
-            crosshairChooser = Utils.SetupToggle(this, "准星", false, false);
-            leaveEmptySphereVisible = Utils.SetupToggle(this, "空物体与目标保持可见", true, false);
+            previewAudioFromCamPos = SetupToggleLoc("从相机位置预览音频", true, false, "从相机位置预览音频");
+            crosshairChooser = SetupToggleLoc("准星", false, false, "准星");
+            leaveEmptySphereVisible = SetupToggleLoc("空物体与目标保持可见", true, false, "空物体与目标保持可见");
 
             // 两个回调必须跟着控件走：注册时字段已经有了，放回原来的位置会 NRE
             // （原来它们在 BuildUI 中段执行，那时字段还是 null）。
@@ -736,7 +754,7 @@ namespace VrLive
             // 前两版都错在"加法"：把掩码整体改写成 1<<UI，等于让本来不认 UI 的
             // ScreenUICamera 也画 UI 层，它就把同一张画布从自己机位又画了一遍。
             // 取消勾选就退回老行为（所有屏幕相机一律清零，只留本插件面板）。
-            keepUiOnHideChooser = Utils.SetupToggle(this, "隐藏其他相机时保留UI", true, false);
+            keepUiOnHideChooser = SetupToggleLoc("隐藏其他相机时保留UI", true, false, "隐藏其他相机时保留UI");
             keepUiOnHideChooser.setCallbackFunction += (bool v) =>
             {
                 // 已经在隐藏状态下改这个值要立刻重算掩码，否则得等下次重新勾选。
@@ -746,6 +764,14 @@ namespace VrLive
                     SetOtherCamerasHidden(true);
                 }
             };
+
+            // 控件全部建完、回调都接上之后再整体翻一次。建的过程中每个控件已经
+            // 按当前语言写过一次标题，这里重跑是为了兜住「之后 label 又被改回
+            // 中文」的情况 —— 真机出现过一个下拉标题停在中文（渲染模式），
+            // 而同一批的其他下拉都正常，说明有东西在建完之后覆盖了它。
+            // 顺带把每个下拉顶栏那行「当前值」也刷成对应语言。
+            ApplyLanguage();
+            AuditLabels();
         }
 
         void SyncSelectionVisibility()
@@ -820,9 +846,10 @@ namespace VrLive
             Text txt = streamToggleButton.button.GetComponentInChildren<Text>();
             if (txt == null) return;
             // 三角 = 开始，方块 = 停止。Arial 里两个字形都有，不用额外字体。
+            // 后面挂热键提示：F12 就是这两个状态之间的开关（见 Update 里的热键段）。
             string want = streamBusy && streamBusyLabel != null
                 ? streamBusyLabel
-                : (streamOn ? "■ 停止" : "▶ 开始");
+                : (streamOn ? T("■ 停止") : T("▶ 开始")) + T("（F12 切换）");
             if (txt.text != want) txt.text = want;
             // 黑体加粗：按钮底色是浅色，白字在浅底上几乎看不见。
             if (txt.fontStyle != FontStyle.Bold) txt.fontStyle = FontStyle.Bold;
@@ -877,16 +904,18 @@ namespace VrLive
                 // 不在这里猜 Mbps：恒定 QP 下码率完全由画面复杂度决定，猜出来的
                 // 数字只会误导（同一 QP，静态房间和快速舞蹈能差三倍）。真实值等
                 // 录完由 STOPOK 反推，写在下面第二行。
-                mb = "<b>QP " + qp + "</b>（存文件：恒定质量，体积随内容）";
+                mb = "<b>QP " + qp + "</b>" + T("（存文件：恒定质量，体积随内容）");
             }
             else if (AutoBitrateOn())
             {
-                mb = "<b>" + auto + " Mbps</b>（推流自动，忽略滑块）";
+                mb = "<b>" + auto + " Mbps</b>" + T("（推流自动，忽略滑块）");
             }
             else
             {
-                mb = "<b>" + Mathf.Clamp((int)streamMbpsChooser.val, BITRATE_MIN_MBPS, BITRATE_MAX_MBPS)
-                    + " Mbps</b>（推流手动，建议 " + auto + "）";
+                int manual = Mathf.Clamp((int)streamMbpsChooser.val, BITRATE_MIN_MBPS, BITRATE_MAX_MBPS);
+                mb = "<b>" + manual + " Mbps</b>"
+                    + (IsZh ? "（推流手动，建议 " : " (manual, suggest ")
+                    + auto + (IsZh ? "）" : ")");
             }
 
             string text = mb + "  " + w + "x" + eye + " @" + fps + "fps"
@@ -985,7 +1014,7 @@ namespace VrLive
             {
                 string rate = hudRealMbps >= 0f
                     ? hudRealMbps.ToString("F1") + " Mbps"
-                    : "设定 " + streamMbps + " Mbps";
+                    : T("设定 ") + streamMbps + " Mbps";
                 hudText1 = (eye * 2) + "x" + eye + "   " + fps.ToString("F1")
                     + " fps   " + rate;
                 hudText2 = "http://" + GetLiveHost() + "/" + STREAM_URL_PATH;
@@ -994,7 +1023,7 @@ namespace VrLive
             {
                 int qp = Mathf.Clamp((int)(fileQpChooser != null ? fileQpChooser.val : 22f), 16, 34);
                 string rate = hudRealMbps >= 0f
-                    ? hudRealMbps.ToString("F1") + " Mbps 写盘"
+                    ? hudRealMbps.ToString("F1") + " Mbps" + T(" 写盘")
                     : "";
                 hudText1 = (eye * 2) + "x" + eye + "   " + fps.ToString("F1")
                     + " fps   QP " + qp + (rate.Length > 0 ? "   " + rate : "");

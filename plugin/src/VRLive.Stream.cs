@@ -160,7 +160,7 @@ namespace VrLive
             if (equirectL == null)
             {
                 SilentErr("VRLive: 预览纹理还没创建 —— 先打开「渲染总开关」让画面出来再点。");
-                nativeInfo.val = "<color=orange>纹理探测：预览未启动</color>";
+                nativeInfo.val = "<color=orange>" + T("纹理探测：预览未启动") + "</color>";
                 return;
             }
 
@@ -176,17 +176,17 @@ namespace VrLive
                     string err = FindLine(resp, "ERR ");
                     SilentErr("VRLive: 纹理探测失败 - "
                         + (err != null ? err : resp.Replace("\n", " | ")));
-                    nativeInfo.val = "<color=red>纹理探测失败</color>";
+                    nativeInfo.val = "<color=red>" + T("纹理探测失败") + "</color>";
                     return;
                 }
 
                 SilentLog("VRLive: 纹理探测 " + ok);
-                nativeInfo.val = "<color=#7CFC00>纹理有内容</color>  " + ok;
+                nativeInfo.val = "<color=#7CFC00>" + T("纹理有内容") + "</color>  " + ok;
             }
             catch (Exception e)
             {
                 SilentErr("VRLive: 纹理探测异常 - " + e.Message);
-                nativeInfo.val = "<color=red>纹理探测异常</color>";
+                nativeInfo.val = "<color=red>" + T("纹理探测异常") + "</color>";
             }
         }
 
@@ -195,7 +195,7 @@ namespace VrLive
             if (equirectL == null)
             {
                 SilentErr("VRLive: 预览纹理还没创建 —— 先打开「渲染总开关」让画面出来再点。");
-                nativeInfo.val = "<color=orange>喂纹理：预览未启动</color>";
+                nativeInfo.val = "<color=orange>" + T("喂纹理：预览未启动") + "</color>";
                 return;
             }
 
@@ -213,11 +213,11 @@ namespace VrLive
                     string err = FindLine(st, "ERR ");
                     SilentErr("VRLive: START 失败 - "
                         + (err != null ? err : st.Replace("\n", " | ")));
-                    nativeInfo.val = "<color=red>START 失败</color>";
+                    nativeInfo.val = "<color=red>" + T("START 失败") + "</color>";
                     return;
                 }
 
-                nativeInfo.val = "喂纹理中…";
+                nativeInfo.val = T("喂纹理中…");
 
                 int okFrames = 0;
                 long totalBytes = 0;
@@ -252,7 +252,7 @@ namespace VrLive
                 if (fail != null)
                 {
                     SilentErr("VRLive: 喂纹理第 " + okFrames + " 帧失败 - " + fail);
-                    nativeInfo.val = "<color=red>喂纹理失败</color>  " + fail;
+                    nativeInfo.val = "<color=red>" + T("喂纹理失败") + "</color>  " + fail;
                     return;
                 }
 
@@ -261,12 +261,12 @@ namespace VrLive
                     + "  复制 " + (copySum / okFrames).ToString("F1") + " ms";
                 SilentLog("VRLive: 喂纹理 OK " + w + "x" + h + "  " + summary
                     + "  -> VaM 根目录 VRLive_stream.h265");
-                nativeInfo.val = "<color=#7CFC00>喂纹理 OK</color>  " + summary;
+                nativeInfo.val = "<color=#7CFC00>" + T("喂纹理 OK") + "</color>  " + summary;
             }
             catch (Exception e)
             {
                 SilentErr("VRLive: 喂纹理异常 - " + e.GetType().ToString() + " " + e.Message);
-                nativeInfo.val = "<color=red>喂纹理异常</color>";
+                nativeInfo.val = "<color=red>" + T("喂纹理异常") + "</color>";
                 try { NativeCommand("STOP", 2); }
                 catch (Exception) { }
             }
@@ -291,10 +291,12 @@ namespace VrLive
                 if (streamOn && streamFed > 60 && streamOutFps < target * 0.9f)
                     fpsTxt = "<color=#FFB300>" + fpsTxt + "</color>";
             }
-            streamStat.val = (streamOn ? "<color=#7CFC00>相机运行中</color>" : "<color=grey>已停止</color>")
+            streamStat.val = (streamOn
+                    ? "<color=#7CFC00>" + T("相机运行中") + "</color>"
+                    : "<color=grey>" + T("已停止") + "</color>")
                 + "  " + (streamEyeSize * 2) + "x" + streamEyeSize
                 + "  " + fpsTxt + " fps"
-                + "  送 " + streamFed;
+                + "  " + T("送 ") + streamFed;
 
             // 第二行：去处的实时状态。推流显示地址，存储显示完整目录（含 Saves/VrLive）。
             // 推流/存储的选择本身在 streamTargetChooser 里，这里只负责显示。
@@ -304,12 +306,12 @@ namespace VrLive
             {
                 if (streamHttp)
                 {
-                    string extra = streamOn ? "  <color=#7CFC00>在线</color>" : "";
+                    string extra = streamOn ? "  <color=#7CFC00>" + T("在线") + "</color>" : "";
                     streamStatLine2.val = "<color=#8AB4F8>http://" + GetLiveHost() + "/" + STREAM_URL_PATH + "</color>" + extra;
                 }
                 else
                 {
-                    string extra = streamOn ? "  <color=#7CFC00>写入中</color>" : "";
+                    string extra = streamOn ? "  <color=#7CFC00>" + T("写入中") + "</color>" : "";
                     streamStatLine2.val = "<color=#8AB4F8>" + GetVAMPath() + "/Saves/VrLive</color>" + extra;
                 }
             }
@@ -396,7 +398,7 @@ namespace VrLive
             catch (Exception) { }
             StreamUpdateStat();
             if (nativeInfo != null)
-                nativeInfo.val = "<color=red>相机中断</color>  " + why;
+                nativeInfo.val = "<color=red>" + T("相机中断") + "</color>  " + why;
         }
 
         // ---- 冻结排查用埋点：只写前 12 帧 ----
@@ -476,7 +478,7 @@ namespace VrLive
             catch (Exception e)
             {
                 SilentErr("VRLive: CopyTexture 失败 - " + e.Message);
-                StreamAbort("CopyTexture 失败");
+                StreamAbort(T("CopyTexture 失败"));
                 return;
             }
 
@@ -492,7 +494,7 @@ namespace VrLive
             catch (Exception e)
             {
                 SilentErr("VRLive: 相机中断（喂帧通道）- " + e.Message);
-                StreamAbort("喂帧通道异常");
+                StreamAbort(T("喂帧通道异常"));
                 return;
             }
 
@@ -514,7 +516,7 @@ namespace VrLive
         // 所有入口（面板按钮 / F12 热键 / VaM 触发器）都从这里进，忙锁只有一处。
         void StreamStart()
         {
-            if (!BeginStreamBusy("▶ 启动中…")) return;
+            if (!BeginStreamBusy(T("▶ 启动中…"))) return;
             try { StreamStartCore(); }
             catch (Exception e)
             {
@@ -530,14 +532,13 @@ namespace VrLive
                 // 一行没有，看着像插件坏了 —— 所以这里必须吵出来。
                 if (e is System.Net.Sockets.SocketException)
                 {
-                    nativeInfo.val = "<color=red>连不上原生层（8899）——多半是 VRLiveNative.dll 没加载</color>";
-                    HostError("连不上原生层（127.0.0.1:8899）。查 <VaM>\\VRLive_bootstrap.log"
-                        + " 里的 exists= 那行，是 False 就是 dll 没放对位置。");
+                    nativeInfo.val = "<color=red>" + T("连不上原生层（8899）——多半是 VRLiveNative.dll 没加载") + "</color>";
+                    HostError(T("连不上原生层（127.0.0.1:8899）。查 <VaM>\\VRLive_bootstrap.log 里的 exists= 那行，是 False 就是 dll 没放对位置。"));
                 }
                 else
                 {
-                    nativeInfo.val = "<color=red>相机启动异常</color>  " + e.Message;
-                    HostError("相机启动异常：" + e.Message);
+                    nativeInfo.val = "<color=red>" + T("相机启动异常") + "</color>  " + e.Message;
+                    HostError(T("相机启动异常：") + e.Message);
                 }
             }
             finally { EndStreamBusy(); }
@@ -553,7 +554,7 @@ namespace VrLive
             if (!bStereoRender)
             {
                 SilentErr("VRLive: 相机需要立体渲染（单眼模式没有左右视角）。");
-                nativeInfo.val = "<color=red>相机需要立体渲染</color>";
+                nativeInfo.val = "<color=red>" + T("相机需要立体渲染") + "</color>";
                 return;
             }
 
@@ -600,7 +601,7 @@ namespace VrLive
             {
                 streamOn = false;
                 SilentErr("VRLive: 相机纹理没建起来 —— 先打开「渲染总开关」。");
-                nativeInfo.val = "<color=red>相机：先开渲染总开关</color>";
+                nativeInfo.val = "<color=red>" + T("相机：先开渲染总开关") + "</color>";
                 return;
             }
 
@@ -622,7 +623,7 @@ namespace VrLive
                 {
                     streamOn = false;
                     SilentErr("VRLive: 相机 SBS 纹理创建失败。");
-                    nativeInfo.val = "<color=red>相机：SBS 纹理创建失败</color>";
+                    nativeInfo.val = "<color=red>" + T("相机：SBS 纹理创建失败") + "</color>";
                     return;
                 }
             }
@@ -646,7 +647,7 @@ namespace VrLive
                 {
                     streamOn = false;
                     SilentErr("VRLive: 相机纹理还没创建（指针为空）。");
-                    nativeInfo.val = "<color=red>相机：纹理未创建</color>";
+                    nativeInfo.val = "<color=red>" + T("相机：纹理未创建") + "</color>";
                     return;
                 }
 
@@ -662,7 +663,7 @@ namespace VrLive
                     string pdetail = perr != null ? perr : ptrResp.Replace("\n", " | ");
                     streamOn = false;
                     SilentErr("VRLive: 相机 PTR 失败 - " + pdetail);
-                    nativeInfo.val = "<color=red>相机 PTR 失败</color>  " + pdetail;
+                    nativeInfo.val = "<color=red>" + T("相机 PTR 失败") + "</color>  " + pdetail;
                     NativeRecover("PTR 回包不完整");
                     return;
                 }
@@ -680,9 +681,9 @@ namespace VrLive
                     if (!ParseHostPort(streamHostChooser != null ? streamHostChooser.val : null, out hostIp, out livePort))
                     {
                         streamOn = false;
-                        HostError("直播服务器地址填得不对：「"
+                        HostError(T("直播服务器地址填得不对：「")
                             + (streamHostChooser != null ? streamHostChooser.val : "")
-                            + "」。应写成 IP:端口，例如 192.168.1.10:8898（端口 1024-65535，且不能是 8899）");
+                            + T("」。应写成 IP:端口，例如 192.168.1.10:8898（端口 1024-65535，且不能是 8899）"));
                         return;
                     }
                 }
@@ -733,24 +734,23 @@ namespace VrLive
                         || detail.Contains("TEX ");
                     if (desync)
                     {
-                        nativeInfo.val = "<color=red>相机：控制通道回包错位</color>";
+                        nativeInfo.val = "<color=red>" + T("相机：控制通道回包错位") + "</color>";
                         NativeRecover("收到的是上一条命令的回包");
-                        HostError("相机没能干净地起来（控制通道回包错位，已自动复位）。"
-                            + "再点一次开始即可；连着两次都这样就把 VRLiveNative.log 发我。");
+                        HostError(T("相机没能干净地起来（控制通道回包错位，已自动复位）。再点一次开始即可；连着两次都这样就把 VRLiveNative.log 发我。"));
                         return;
                     }
 
-                    nativeInfo.val = "<color=red>相机 START 失败</color>  " + detail;
+                    nativeInfo.val = "<color=red>" + T("相机 START 失败") + "</color>  " + detail;
                     // 端口被占是最常见的失败原因，单独给一句能照着改的话。
                     if (detail != null && detail.Contains("HTTP"))
                     {
                         NativeRecover("HTTP 服务没起来");
-                        HostError("直播服务器起不来（端口 " + livePort + " 可能被别的程序占用）。改「直播服务器地址」换一个端口再试。");
+                        HostError(T("直播服务器起不来（端口 ") + livePort + T(" 可能被别的程序占用）。改「直播服务器地址」换一个端口再试。"));
                     }
                     else
                     {
                         NativeRecover("START 返回失败");
-                        HostError("相机启动失败：" + detail);
+                        HostError(T("相机启动失败：") + detail);
                     }
                     return;
                 }
@@ -816,7 +816,7 @@ namespace VrLive
                         string perr = FindLine(prep, "ERR ");
                         SilentErr("VRLive: SHAREPREP 失败 - "
                             + (perr != null ? perr : prep.Replace("\n", " | ")));
-                        nativeInfo.val = "<color=red>相机：共享标志未就绪</color>";
+                        nativeInfo.val = "<color=red>" + T("相机：共享标志未就绪") + "</color>";
                         return;
                     }
                 }
@@ -843,7 +843,7 @@ namespace VrLive
                         streamOn = false;
                         NativeRecover("喂帧纹理指针为空");
                         SilentErr("VRLive: 喂帧纹理指针为空（纹理没建出来）。");
-                        nativeInfo.val = "<color=red>相机：喂帧纹理为空</color>";
+                        nativeInfo.val = "<color=red>" + T("相机：喂帧纹理为空") + "</color>";
                         return;
                     }
                     feedPtr[i] = sp;
@@ -855,7 +855,7 @@ namespace VrLive
                         streamOn = false;
                         NativeRecover("SRC 失败");
                         SilentErr("VRLive: SRC 失败 - " + sdetail);
-                        nativeInfo.val = "<color=red>相机 SRC 失败</color>  " + sdetail;
+                        nativeInfo.val = "<color=red>" + T("相机 SRC 失败") + "</color>  " + sdetail;
                         return;
                     }
                 }
@@ -863,7 +863,7 @@ namespace VrLive
                 SilentLog("VRLive: 喂帧纹理就绪 sbs=" + sbsW + "x" + streamEyeSize
                     + " ptr " + feedPtr[0].ToString("X") + " " + feedPtr[1].ToString("X"));
 
-                nativeInfo.val = "<color=#7CFC00>相机运行中</color>  " + sbsW + "x" + streamEyeSize;
+                nativeInfo.val = "<color=#7CFC00>" + T("相机运行中") + "</color>  " + sbsW + "x" + streamEyeSize;
 
                 // 到这里才算真的开起来了。之前一行都不许动预览模式 ——
                 // 中途失败要 return 的分支太多，动在前面等于给自己挖坑。
@@ -905,7 +905,7 @@ namespace VrLive
                 EndAudioCapture();
                 RestorePlanarPreviewMode();
                 SilentErr("VRLive: 相机启动异常 - " + e.Message);
-                nativeInfo.val = "<color=red>相机启动异常</color>";
+                nativeInfo.val = "<color=red>" + T("相机启动异常") + "</color>";
             }
         }
 
@@ -917,7 +917,7 @@ namespace VrLive
                 SilentLog("VRLive: 相机没在跑");
                 return;
             }
-            if (!BeginStreamBusy("■ 停止中…")) return;
+            if (!BeginStreamBusy(T("■ 停止中…"))) return;
             try { StreamStopCore(); }
             catch (Exception e) { SilentErr("VRLive: 相机停止异常 - " + e.Message); }
             finally { EndStreamBusy(); }
@@ -983,7 +983,7 @@ namespace VrLive
                 if (info != null)
                 {
                     SilentLog("VRLive: 相机收尾 " + info);
-                    nativeInfo.val = "<color=grey>相机已停止</color>  " + info;
+                    nativeInfo.val = "<color=grey>" + T("相机已停止") + "</color>  " + info;
                     // 设定值和实际落盘差多少，只有这里能算出来（帧数 + 字节数都在这一句里）
                     ReportActualBitrate(info);
                 }
@@ -1205,23 +1205,27 @@ namespace VrLive
                     ? (((int)streamEyeSizeChooser.val) & ~1) : 0;
                 float pix = eye > 0 ? (float)(eye * 2) * (float)eye : 0f;
                 float actBpp = pix > 0f ? mbitPerFrame * 1e6f / pix : 0f;
-                metric = mbitPerFrame.ToString("F2") + " Mbit/帧・"
-                    + actBpp.ToString("F3") + " bpp（QP " + qp + "）";
+                metric = mbitPerFrame.ToString("F2") + (IsZh ? " Mbit/帧" : " Mbit/frame")
+                    + (IsZh ? "・" : " · ")
+                    + actBpp.ToString("F3") + " bpp" + (IsZh ? "（QP " : " (QP ") + qp + (IsZh ? "）" : ")");
                 // 体积由内容决定，没有「额度没花完」这回事，别给错的暗示。
-                verdict = "恒定质量，体积只跟画面复杂度走";
+                verdict = T("恒定质量，体积只跟画面复杂度走");
             }
             else
             {
                 float budget = streamMbps / (float)Mathf.Max(1, activeStreamFps);
                 float fill = budget > 0.0001f ? mbitPerFrame / budget : 0f;
-                metric = mbitPerFrame.ToString("F2") + " Mbit/帧（额度 "
-                    + budget.ToString("F2") + "，" + Mathf.RoundToInt(fill * 100f) + "%）";
+                metric = mbitPerFrame.ToString("F2")
+                    + (IsZh ? " Mbit/帧（额度 " : " Mbit/frame (budget ")
+                    + budget.ToString("F2") + (IsZh ? "，" : ", ")
+                    + Mathf.RoundToInt(fill * 100f) + (IsZh ? "%）" : "%)");
                 verdict = fill < 0.7f
-                    ? "额度没花完，再往上设也没用"
-                    : (fill > 1.15f ? "超出设定（CBR 瞬时溢出）" : "与设定基本一致");
+                    ? T("额度没花完，再往上设也没用")
+                    : (fill > 1.15f ? T("超出设定（CBR 瞬时溢出）") : T("与设定基本一致"));
             }
 
-            lastBitrateNote = "上次实际 " + wallMbps.ToString("F1") + "Mbps・"
+            lastBitrateNote = (IsZh ? "上次实际 " : "last ")
+                + wallMbps.ToString("F1") + "Mbps" + (IsZh ? "・" : " · ")
                 + metric + "  " + verdict;
 
             // SilentLog 被 DEBUG_LOG 挡着（默认 false），这条必须真进 output_log.txt，

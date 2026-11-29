@@ -18,7 +18,7 @@ Eosin's original code is still in the plugin, together with **MacGruber**'s Esse
 
 ## Installation
 
-The easy way: extract `Release/v1.4.2.zip` into the VaM root folder (the one containing
+The easy way: extract `Release/v1.4.3.zip` into the VaM root folder (the one containing
 `VaM.exe`). Paths inside the archive are relative to the root, so the two DLLs, the plugin
 and the mp4 conversion batch file all land in place — nothing to move by hand. The sections
 below cover why it has to be installed this way and how to verify it worked.
@@ -107,8 +107,8 @@ load" — don't go looking at NVENC for it.
 
 1. Load a scene, select the camera atom → **Plugin Manager → Add Plugin** →
    `Custom/Scripts/VRLive/VRLive.cslist`
-2. **`立体模式`** (stereo mode): `每眼5面渲染` / `每眼2面渲染` / `每眼1面` (5 / 2 / 1 faces per
-   eye). In the 1-face mode, **`单眼1面FOV`** sets the frustum (90–170, step 10).
+2. **`立体模式`** (stereo mode): `每眼5面渲染` / `每眼2面渲染` / `每眼1面` (5 / 2 / 1 cams per
+   eye). In the 1-cam mode, **`单眼1面FOV`** sets the frustum (90–170, step 10).
 3. **`相机角分辨率`** (angular resolution) defaults to 22. A perspective camera's projection
    density is uneven, so set it from the table below.
 4. **`输出方式`** (output): **`推流（HTTP 直播）`** (stream) or **`存储到文件`** (save to
@@ -140,17 +140,17 @@ res_min = 1303.7 × 2·tan(FOV/2) / FOV
 
 | Mode       | Frustum (H×V) | res_min | Source     | VRAM               |
 | ---------- | ------------- | ------- | ---------- | ------------------ |
-| 5 faces/eye | 90°×90°      | 29      | 2608²      | 54 MB ×5 = 272 MB  |
-| 2 faces/eye | 120°×90°     | 38      | 4560×2632  | 96 MB ×2 = 192 MB  |
-| 1 face/eye  | 90°          | 29      | 2608²      | 54 MB              |
-| 1 face/eye  | 100°         | 32      | 3200²      | 82 MB              |
-| 1 face/eye  | 110°         | 34      | 3736²      | 112 MB             |
-| 1 face/eye  | 120°         | 38      | 4560²      | 166 MB             |
-| 1 face/eye  | 130°         | 44      | 5720²      | 262 MB             |
-| 1 face/eye  | 140°         | 52      | 7280²      | 424 MB             |
-| 1 face/eye  | 150°         | 65      | 9744²      | 760 MB             |
-| 1 face/eye  | 160°         | 93      | 14880²     | 1771 MB            |
-| 1 face/eye  | 170°         | 176     | 29920²     | over the texture limit |
+| 5 cams/eye  | 90°×90°      | 29      | 2608²      | 54 MB ×5 = 272 MB  |
+| 2 cams/eye  | 120°×90°     | 38      | 4560×2632  | 96 MB ×2 = 192 MB  |
+| 1 cam/eye   | 90°          | 29      | 2608²      | 54 MB              |
+| 1 cam/eye   | 100°         | 32      | 3200²      | 82 MB              |
+| 1 cam/eye   | 110°         | 34      | 3736²      | 112 MB             |
+| 1 cam/eye   | 120°         | 38      | 4560²      | 166 MB             |
+| 1 cam/eye   | 130°         | 44      | 5720²      | 262 MB             |
+| 1 cam/eye   | 140°         | 52      | 7280²      | 424 MB             |
+| 1 cam/eye   | 150°         | 65      | 9744²      | 760 MB             |
+| 1 cam/eye   | 160°         | 93      | 14880²     | 1771 MB            |
+| 1 cam/eye   | 170°         | 176     | 29920²     | over the texture limit |
 
 How to read it:
 
@@ -168,13 +168,13 @@ the center goes soft as well.
 
 Three things that are easy to get wrong:
 
-- **5 faces (90°×90°) and a single 90° face use the same formula.** Both are square frustums
+- **5 cams (90°×90°) and a single 90° cam use the same formula.** Both are square frustums
   with tan45 = 1, and both critical values are 29.
-- **A single face at 140° is only 0.43× at the default res = 22** — each canvas pixel gets
-  0.43 source pixels. 5 faces is 0.76×, 2 faces 0.58×. That is the quantitative explanation
+- **A single cam at 140° is only 0.43× at the default res = 22** — each canvas pixel gets
+  0.43 source pixels. 5 cams is 0.76×, 2 cams 0.58×. That is the quantitative explanation
   for the long-standing "the three modes don't look the same".
 - The default 22 (0.966×, picked to save VRAM) is soft in all three modes: 17.2 px/degree at
-  the center for 5 faces, 9.8 for a single 140° face. To actually fill the canvas, raise it
+  the center for 5 cams, 9.8 for a single 140° cam. To actually fill the canvas, raise it
   according to the table.
 
 ## The two output paths
@@ -232,10 +232,10 @@ single one is cleaner.
    frame rate up.
 2. Set VaM's quality to Max, then drop render scale to 0.5 — measured, no visible impact on
    stream or recording frame rate.
-3. Start with **1 face per eye**: two camera renders per frame, the fastest at equal image
+3. Start with **1 cam per eye**: two camera renders per frame, the fastest at equal image
    quality. Leave the rest at defaults.
 4. If the scene has a room or a skybox, hide it first. Measured, it adds a large rendering cost.
-5. With **1 face per eye** and **angular resolution 22**, frame rate should exceed 60 fps after
+5. With **1 cam per eye** and **angular resolution 22**, frame rate should exceed 60 fps after
    clicking start. If it's already low at that point, simplify the scene rather than lowering
    FOV and angular resolution. Then raise angular resolution gradually until sharpness and
    frame rate balance out. Don't push it very high — the upper end is for testing only and
@@ -255,14 +255,15 @@ single one is cleaner.
    them either (Pico Neo3's live stream, for example), a jump shows "loading video" and drags
    down playback afterwards. Use a player that tolerates frame-rate changes; players with a
    PC-side stream capture are better still.
-10. With render mode VR180 and 5 faces per eye, check **`只渲染前半球`** (render front
-   hemisphere only, saves 40% of the pixels). Measured, frame rate improves slightly.
+10. **`只渲染前半球`** (front hemisphere only, saves 40% of the pixels) is **on by default**:
+   the back half never shows up in a VR180 frame, so rendering it is waste. It does not
+   participate at all in VR360 mode (the whole half-frame branch is skipped).
 
 ## Architecture
 
 | Layer | Where | Does |
 | ----- | ----- | ---- |
-| Managed (`src/`, 12 files, all `partial class VRLive`) | Inside VaM's plugin sandbox | Camera rendering, stereo face splitting, reprojection, UI, state machine |
+| Managed (`src/`, 13 files, all `partial class VRLive`) | Inside VaM's plugin sandbox | Camera rendering, stereo face splitting, reprojection, UI, state machine |
 | Native (`VRLiveNative.dll`) | BepInEx-injected, same process | NVENC encoding, HLS segmentation, AAC muxing, HTTP server |
 
 Neither side uses `DllImport`: VaM's sandbox rejects unmanaged references at compile time
@@ -307,20 +308,26 @@ Three ways to misread it:
 
 ## UI language
 
-The UI is entirely in Chinese: every label, dropdown item, button and info panel. Two
-consequences worth knowing, both of which only hit **scenes carried over from VRRenderer**:
+The UI ships in **English and Chinese, switchable at runtime** — the control at the very top
+of the panel is `Language` / `界面语言`, and the choice is saved with the scene. It defaults
+to English.
 
-- A control's label **is** its storage key, and VRLive's labels are Chinese
-  (`相机角分辨率`, `相机单眼分辨率`, …). An old scene stores English keys, so none of them
-  match. The plugin path changed as well (`Custom/Scripts/VRLive/VRLive.cslist`), so an old
-  scene first reports a missing plugin; after you swap in the new cslist by hand, those values
-  sit at their defaults — set them once and save the scene. Upgrading VRLive itself is
-  unaffected: keys have never been renamed, only upper bounds and defaults have changed.
-- Action names behind buttons work the same way. Triggers bound during the VRRenderer era
-  (`TakeSingleScreenshot` and friends) stop working and have to be re-bound.
+Switching language touches the **display layer only**:
 
-This README uses the Chinese labels verbatim (in `code style`) so you can match them to the
-panel.
+- A control's `label` is rendering only. The **storable name** behind it is still the
+  historical Chinese string (`相机角分辨率`, `相机单眼分辨率`, …) — that string is the key
+  stored in scenes and the name VaM triggers bind to. Renaming it would break every existing
+  scene, so it never happens.
+- Dropdown items go through `displayChoices`; the stored `val` stays Chinese, for the same
+  reason. Old scenes therefore load with every setting intact.
+- Because of that, this README quotes the Chinese labels (in `code style`) even in English
+  sections: that is the string you will find in a saved scene or in a trigger action picker.
+
+Scenes carried over from VRRenderer are a different story: they store English keys and point
+at the old plugin path (`Custom/Scripts/VRLive/VRLive.cslist`), so they first report a missing
+plugin; after you swap in the new cslist by hand, those values sit at their defaults — set them
+once and save the scene. Action names behind buttons work the same way: triggers bound during
+the VRRenderer era (`TakeSingleScreenshot` and friends) stop working and have to be re-bound.
 
 ## Repository layout
 
@@ -331,7 +338,7 @@ bootstrap/   loader source; build output = <VaM>\BepInEx\plugins\VRLiveBootstrap
 dist/        prebuilt versions of both DLLs, plus a doorstop_config.ini
 docs/        native layer design notes (the NVENC zero-copy detour)
 tools/       batch files to convert .h265 / .h264 to mp4; see tools/readme.txt
-Release/     v1.4.2.zip, extract into the VaM root and it's installed (no path edits)
+Release/     v1.4.3.zip, extract into the VaM root and it's installed (no path edits)
 ```
 
 `plugin/` is the copy VaM loads; `native/` and `bootstrap/` only exist to get the native layer
@@ -362,7 +369,7 @@ scene loads, so edit, save, reload the scene. That's also why there's no `.cspro
 it only exists for IDE completion, and its `HintPath` is a relative path written for the
 `Custom/Scripts/VRLive` location. Move it elsewhere and it's wrong.
 
-The two DLLs in `dist/` are the v1.4.2 build artifacts, for anyone who'd rather not install a
+The two DLLs in `dist/` are the v1.4.3 build artifacts, for anyone who'd rather not install a
 compiler:
 
 | File                  | first 16 hex of sha256 |

@@ -200,7 +200,7 @@ namespace VrLive
                 long raw = probe.GetNativeTexturePtr().ToInt64();
                 NativeCommand("PTR " + raw.ToString("X"), 8);
 
-                nativeInfo.val = "编码中…";
+                nativeInfo.val = T("编码中…");
                 string resp = NativeCommand("ENC 5120 2560 60 60", 8).Trim();
 
                 // 服务器连上会先发一条 HELLO 问候，所以不能拿整段做 StartsWith，
@@ -223,13 +223,13 @@ namespace VrLive
                 {
                     string why = errLine != null ? errLine : resp.Replace("\n", " | ");
                     SilentErr("VRLive: NVENC 失败 - " + why);
-                    nativeInfo.val = "<color=red>NVENC 失败</color>  " + why;
+                    nativeInfo.val = "<color=red>" + T("NVENC 失败") + "</color>  " + why;
                 }
             }
             catch (Exception e)
             {
                 SilentErr("VRLive: 编码器自检异常 - " + e.GetType().ToString() + " " + e.Message);
-                nativeInfo.val = "<color=red>编码器自检异常</color>";
+                nativeInfo.val = "<color=red>" + T("编码器自检异常") + "</color>";
             }
             finally
             {
@@ -262,7 +262,7 @@ namespace VrLive
                 {
                     nativeDeviceReady = false;
                     SilentErr("VRLive: 原生层返回异常 - " + resp);
-                    nativeInfo.val = "<color=red>原生层: " + resp.Replace("\n", " | ") + "</color>";
+                    nativeInfo.val = "<color=red>" + T("原生层: ") + resp.Replace("\n", " | ") + "</color>";
                     return;
                 }
 
@@ -279,7 +279,7 @@ namespace VrLive
                     if (int.TryParse(tk[2], out fmtNum))
                         fmtDesc = "fmt " + fmtNum + " " + DxgiFormatName(fmtNum);
                 }
-                nativeInfo.val = "<color=#7CFC00>原生层 OK</color>  " + fmtDesc;
+                nativeInfo.val = "<color=#7CFC00>" + T("原生层 OK") + "</color>  " + fmtDesc;
             }
             catch (SocketException)
             {
@@ -288,13 +288,13 @@ namespace VrLive
                     + " —— version.dll 代理没被加载，或者控制线程没起来。"
                     + "去看 VaM 根目录（和 VaM.exe 同级）有没有 VRLiveNative.log："
                     + "没这个文件 = 代理没被 UnityPlayer 加载；有但没 listening = 端口或启动失败。");
-                nativeInfo.val = "<color=red>连不上原生层端口 " + NATIVE_PORT + "</color>";
+                nativeInfo.val = "<color=red>" + T("连不上原生层端口 ") + NATIVE_PORT + "</color>";
             }
             catch (Exception e)
             {
                 nativeDeviceReady = false;
                 SilentErr("VRLive: 原生层自检异常 - " + e.GetType().ToString() + " " + e.Message);
-                nativeInfo.val = "<color=red>原生层异常</color>";
+                nativeInfo.val = "<color=red>" + T("原生层异常") + "</color>";
             }
             finally
             {

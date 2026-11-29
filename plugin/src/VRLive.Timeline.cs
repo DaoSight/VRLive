@@ -199,18 +199,19 @@ namespace VrLive
             return timelinePlugins.Count;
         }
 
-        static string TimelineModeName(int mode)
+        // 去掉了 static：里面要用 T()，而 T() 依赖实例的语言选择。
+        string TimelineModeName(int mode)
         {
             if (mode == TIME_MODE_GAME) return "Game time";
             if (mode == TIME_MODE_REAL) return "Real time";
             if (mode == 1) return "Real time (legacy)";
-            if (mode < 0) return "读不到";
-            return "未知(" + mode + ")";
+            if (mode < 0) return T("读不到");
+            return T("未知") + "(" + mode + ")";
         }
 
         string BuildTimelineText()
         {
-            if (timelinePlugins.Count == 0) return "场景里没有 Timeline 插件";
+            if (timelinePlugins.Count == 0) return T("场景里没有 Timeline 插件");
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < timelineModes.Count; i++)
             {

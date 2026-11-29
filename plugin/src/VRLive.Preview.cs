@@ -335,12 +335,12 @@ namespace VrLive
                 else if (myMemoryEstimate * 1024 > SystemInfo.graphicsMemorySize - 4096)
                     color = "FF8800";
                 myMemoryInfo.val = color != "" ? "<color=#" + color + ">" : "";
-                myMemoryInfo.val += "<b>预计显存占用：~" + myMemoryEstimate.ToString("0.0") + " GB</b>";
+                myMemoryInfo.val += "<b>" + T("预计显存占用：~") + myMemoryEstimate.ToString("0.0") + " GB</b>";
                 myMemoryInfo.val += color != "" ? "</color>" : "";
 
                 if (encBufferEstimate > 0f)
-                    myMemoryInfo.val += "\n<b>编码缓冲：~" + encBufferEstimate.ToString("0.00") + " GB 内存（"
-                        + GetPlannedBufferCount() + " x " + finalResolution.x + "x" + finalResolution.y + ")</b>";
+                    myMemoryInfo.val += "\n<b>" + T("编码缓冲：~") + encBufferEstimate.ToString("0.00") + T(" GB 内存（")
+                        + GetPlannedBufferCount() + " x " + finalResolution.x + "x" + finalResolution.y + (IsZh ? "）" : ")") + "</b>";
             }
 
             myNeedSetup = false;

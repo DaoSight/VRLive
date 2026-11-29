@@ -330,36 +330,36 @@ namespace VrLive
                 cam.targetTexture = textures[i];
                 cam.fieldOfView = verticalFov;
 
-                // 半面模式：把视锥压到前半球那一块。哪半边由 shader 的采样公式定死
-                // （Equirectangular.cginc）：
-                //   px.x = (c*scale+1)/2，px.y = 1-(b*scale+1)/2，scale=beta/a，
-                //   (a,b,c) 是 sampleCube 的三个入参。
-                //   · ±X 面传的是 (|x|, y, -z) → z>0 时 px.x<0.5 → 左/右半（按面分）；
-                //   · ±Y 面传的是 (|y|, -z, x) → z>0 时 px.y<0.5 → 都是**下半**。
-                // 但 Y 两面在绑定处是互换的（_FaceTexPY ← faces[0] 底面、
-                // _FaceTexNY ← faces[1] 顶面，见 CubemapToEquirectShader），所以落回
-                // 「faces 数组」这一层：顶面 i=1 要的是下半、底面 i=0 要的是上半。
-                // 2026-11-25 之前这两条写反了，症状就是开了这个开关后上下两端没画面。
+                // 半面模式：只算前半球那一块。
                 //
-                // pixelRect 决定「写到纹理的哪半边」，m02/m12 决定「把画面的哪半边
-                // 平移进视口」。半宽时 aspect=0.5，Unity 自己把 m00 加倍，只补 m02；
-                // 半高时 aspect=2 不会加，m11 要手动 ×2，再补 m12。
+                // 2026-11-29 23:10 真机定论：**rect 的上下半不能动**。上一版把
+                // i=1 改到上半，勾上开关后上下两端直接变背景色 —— 说明这张纹理
+                // 的 tex2D v 和 pixelRect 的 y 是**反向**的（rect 下半才是 v 的上半），
+                // 这一点从全脸模式看不出来（全张无所谓），推导时最容易栽。
+                // 所以「哪半张」只信真机，别信纸上推的。
+                //
+                // 唯一确认的缺陷是横向压扁：半高视口 aspect=2，Unity 把 m00 减半
+                // （水平 90° 摊到 2 倍宽），上一版只补了 m11 没补 m00 → 上下两面
+                // 横向被压扁 2 倍。这次只补这一处。
+                //
+                // 左右两面的 m02 也保持原值：`--old` 那套里左右是能看的，
+                // 没有第二份真机数据之前不动它。
                 bool halfNow = useHalfFace && i != 3;
                 if (halfNow)
                 {
                     int hw = textures[i].width, hh = textures[i].height;
                     if (i == 4)      cam.pixelRect = new Rect(0, 0, hw * 0.5f, hh);         // 右面 → 左半
                     else if (i == 5) cam.pixelRect = new Rect(hw * 0.5f, 0, hw * 0.5f, hh); // 左面 → 右半
-                    else if (i == 1) cam.pixelRect = new Rect(0, 0, hw, hh * 0.5f);         // 顶面 → 下半
-                    else             cam.pixelRect = new Rect(0, hh * 0.5f, hw, hh * 0.5f); // 底面 → 上半
+                    else if (i == 1) cam.pixelRect = new Rect(0, 0, hw, hh * 0.5f);         // 下方机位 → 下半
+                    else             cam.pixelRect = new Rect(0, hh * 0.5f, hw, hh * 0.5f); // 上方机位 → 上半
 
                     cam.ResetAspect();
                     cam.ResetProjectionMatrix();
                     Matrix4x4 pm = cam.projectionMatrix;
                     if (i == 4) pm.m02 = -1f;
                     else if (i == 5) pm.m02 = 1f;
-                    else if (i == 1) { pm.m11 *= 2f; pm.m12 = -1f; }   // 下半视口 → 看下半张
-                    else { pm.m11 *= 2f; pm.m12 = 1f; }                // 上半视口 → 看上半张
+                    else if (i == 1) { pm.m00 *= 2f; pm.m11 *= 2f; pm.m12 = -1f; }
+                    else { pm.m00 *= 2f; pm.m11 *= 2f; pm.m12 = 1f; }
                     cam.projectionMatrix = pm;
                 }
                 else
@@ -605,7 +605,7 @@ namespace VrLive
 
             NativeLog("lily bundle missing, reload requested: " + myLilyRenderBundleURL);
             if (nativeInfo != null)
-                nativeInfo.val = "<color=red>渲染材质未加载 —— 正在重新读取 shaderbundle，读不到就一直是黑屏</color>";
+                nativeInfo.val = "<color=red>" + T("渲染材质未加载 —— 正在重新读取 shaderbundle，读不到就一直是黑屏") + "</color>";
         }
 
         private void OnDownsampleBundleLoaded(Request aRequest)
@@ -642,7 +642,7 @@ namespace VrLive
             myNeedSetup = true;
 
             if (_equirectMat != null && _equirectMat.shader != null && nativeInfo != null)
-                nativeInfo.val = "<color=#7CFC00>渲染材质已加载</color>";
+                nativeInfo.val = "<color=#7CFC00>" + T("渲染材质已加载") + "</color>";
         }
 
         private void OnSegmentsBundleLoaded(Request aRequest)

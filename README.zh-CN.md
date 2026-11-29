@@ -16,7 +16,7 @@ LilyRender360 shader（MIT）。许可见文末。
 
 ## 安装
 
-最省事的方式：把 `Release/v1.4.2.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
+最省事的方式：把 `Release/v1.4.3.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
 包里的路径就是相对根目录排的，两个 DLL、插件本体、转 mp4 的批处理会各自归位，
 不用手动挪任何文件。下面几小节是为什么这么装、装完怎么验。
 
@@ -75,7 +75,7 @@ dll_search_path_override = BepInEx\core
    ├─ VRLiveSegments.shaderbundle
    ├─ VRRenderer.shaderbundle
    ├─ MacGruber_Convolution.shaderbundle
-   └─ src\  （12 个 .cs）
+   └─ src\  （13 个 .cs）
 ```
 
 为什么非要一个 BepInEx 插件当中间人：VaM 的脚本沙箱禁 `DllImport` 也禁反射，插件自己
@@ -214,14 +214,14 @@ res_min = 1303.7 × 2·tan(FOV/2) / FOV
 9. 推流模式没有处理帧率实时跳变。如果头显播放器也不处理跳变（比如 Pico Neo3 的直播流），
    跳变时会出现「视频加载中」并拖慢后续播放。建议用支持自适应帧率跳变的播放器；有些播放器
    自带 PC 端抓流功能，更推荐。
-10. 渲染模式选 VR180 时，如果立体模式是「每眼 5 面」，建议勾上「只渲染前半球（VR180 省 40% 像素）」。
-   实测帧率会略有提升。
+10. 「只渲染前半球（VR180 省 40% 像素）」**默认勾上**：VR180 里后半球永远不会出现在画面上，
+   白渲一遍纯属浪费。VR360 下这个开关不参与（渲染模式是 VR360 时整条半面分支不生效）。
 
 ## 架构
 
 | 层                                             | 在哪             | 干什么                            |
 | --------------------------------------------- | -------------- | ------------------------------ |
-| 托管（`src/` 下 12 个文件，全是 `partial class VRLive`） | VaM 插件沙箱内      | 相机渲染、立体分面、重投影、UI、状态机           |
+| 托管（`src/` 下 13 个文件，全是 `partial class VRLive`） | VaM 插件沙箱内      | 相机渲染、立体分面、重投影、UI、状态机           |
 | 原生（`VRLiveNative.dll`）                        | BepInEx 注入，同进程 | NVENC 编码、HLS 分片、AAC 封装、HTTP 服务 |
 
 两侧**不用 `DllImport`**：VaM 的沙箱把非托管引用在编译期就拒了（`Security Check (ModuleReference)`），
@@ -258,15 +258,22 @@ CPU 副本一次都不落地。原件那条「多线程图像序列 → 磁盘�
 
 ## 界面语言
 
-界面全中文：每个标签、下拉项、按钮、信息面板都是中文。两个后果值得知道，都是**从 VRRenderer
-带过来的场景**才会撞上：
+界面**中英双语、运行时切换**：面板最上面那个控件就是 `Language / 界面语言`，选择随场景存档，
+默认英文。
 
-- 控件的标签**就是**它的存储键，而 VRLive 的标签是中文（`相机角分辨率`、`相机单眼分辨率`…）。
-  旧场景里存的是英文键，一个都对不上。而且插件路径也一起换了（`Custom/Scripts/VRLive/VRLive.cslist`），
-  所以旧场景先报插件缺失，手动替换成新 cslist 之后，那些值就是默认的 —— 重设一遍、存一次场景就固定。
-  VRLive 自己升级不受影响：键没改过名，只有上限和默认值变过。
-- 按钮背后的 action 名同理。VRRenderer 时代绑的触发器（`TakeSingleScreenshot` 之类）
-  会失效，需要重绑一次。
+切语言只动**显示层**：
+
+- 控件的 `label` 只是显示。它背后的 **storable 名**仍是历史上那串中文
+  （`相机角分辨率`、`相机单眼分辨率`…）—— 那串才是场景里存的键，也是 VaM 触发器绑的 action 名。
+  改名等于让所有老场景的设置和触发器失效，所以永远不改。
+- 下拉项走 `displayChoices`，存的 `val` 仍是中文，理由同上。所以老场景换语言后设置全在。
+- 因此这份 README 即使在英文段落里也照抄中文标签（放在 `code style` 里）：
+  那才是存档和触发器里真实存在的字符串。
+
+从 VRRenderer 带过来的场景是另一回事：它们存的是英文键，插件路径也是旧的
+（`Custom/Scripts/VRLive/VRLive.cslist`），所以先报插件缺失；手动换成新 cslist 之后，
+那些值是默认的 —— 重设一遍、存一次场景就固定。按钮背后的 action 名同理，
+VRRenderer 时代绑的触发器（`TakeSingleScreenshot` 之类）会失效，需要重绑一次。
 
 ## 仓库结构
 
@@ -277,7 +284,7 @@ bootstrap/   加载器源码，编译产物 = <VaM>\BepInEx\plugins\VRLiveBootst
 dist/        上面两个 DLL 的预编译版本，加一份 doorstop_config.ini
 docs/        原生层设计笔记（NVENC 零拷贝那段走过的弯路）
 tools/       .h265 / .h264 转 mp4 的批处理，用法见 tools/readme.txt
-Release/     打包好的 v1.4.2.zip，解压到 VaM 根目录即装好（不改任何路径）
+Release/     打包好的 v1.4.3.zip，解压到 VaM 根目录即装好（不改任何路径）
 ```
 
 `plugin/` 是 VaM 直接加载的那一份；`native/` 和 `bootstrap/` 只负责把原生层塞进进程，
@@ -304,7 +311,7 @@ C# 那一层不用编译 —— VaM 加载场景时按 `VRLive.cslist` 现场编
 所以仓库里也没有 `.csproj`：它只是 IDE 补全用的，里面的 `HintPath` 是按 `Custom/Scripts/VRLive`
 这个位置写的相对路径，挪出来就是错的。
 
-`dist/` 里两个 DLL 是 v1.4.2 的构建产物，不想装编译器的直接拷：
+`dist/` 里两个 DLL 是 v1.4.3 的构建产物，不想装编译器的直接拷：
 
 | 文件                    | sha256 前 16 位      |
 | --------------------- | ------------------ |

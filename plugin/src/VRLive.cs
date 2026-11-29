@@ -937,6 +937,10 @@ namespace VrLive
                 handledPre = false;
                 handledPost = false;
 
+                // 界面文字自愈：每秒对一次账，被别处改回中文的标题/当前值改回来。
+                // 正常情况下这一句只是 30 来次字符串比较。
+                LocWatch();
+
                 // 按钮冷却到点就恢复可点。忙的时候已经置灰，不用每帧重刷。
                 if (!streamBusy && streamBusyUntil > 0f
                     && Time.realtimeSinceStartup >= streamBusyUntil)
@@ -1003,7 +1007,7 @@ namespace VrLive
                     if (streamOn) StreamStop();
                     else StreamStart();
                     if (streamStat != null)
-                        streamStat.val = streamOn ? "热键：已开始" : "热键：已停止";
+                        streamStat.val = T(streamOn ? "热键：已开始" : "热键：已停止");
                 }
                 if (hideOtherCamsChooser != null && hideOtherCamsChooser.val
                     && Input.GetKeyDown(KeyCode.Escape))
