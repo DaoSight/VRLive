@@ -52,18 +52,21 @@ Frame-time breakdown on a heavy scene (95.9 fps): total 10.48 ms — render 1.11
 
 ### Install
 
-1. Drop `DaoSight.VRLive.1.var` into `AddonPackages` (or install from the Hub).
+1. Drop `DaoSight.VRLive.10.var` into `AddonPackages` (or install from the Hub).
 2. In VaM: select the Camera atom → **Plugin Manager → Add Plugin → Custom/Scripts/VRLive/VRLive.cslist**.
-3. The plugin's first three lines tell you what is missing:
+3. The panel's first two lines are the status; the third line is what to do about it.
 
 ```
-BepInEx:     OK
-Native DLL:  OK
+BepInEx:     OK  |  Installed  |  Broken  |  Missing
+Native DLL:  OK  |  Loaded     |  Files present  |  Files missing
+             <one sentence: the next thing to do>
 ```
 
-If the second line says anything but OK, the third line is the instruction — usually "run the .bat": the plugin exports `VRLiveNative.dll`, `VRLiveBootstrap.dll` and `install.bat` into `Custom\PluginData\VRLive\`. Double-click `install.bat`, restart VaM once, done. (VaM sandboxes plugin file writes to `Saves` and `Custom`, so the plugin cannot copy into `BepInEx` itself — the script is the only way, and it is a one-time step. It creates the BepInEx folders if they do not exist yet, so you can run it before installing BepInEx.)
+Green only appears when the native layer is **verified running** — it answered on port 8899 this session, or its own log says it started. `Installed` and `Files present` are amber on purpose: the bits are on disk, nothing has confirmed they run yet.
 
-No .var can install the native layer for you — that is a VaM limitation, not a packaging choice.
+If the third line points at `install.bat`, run `Custom\PluginData\VRLive\install.bat` once and restart VaM. The plugin writes that file itself; it copies both DLLs out of `dist\`, or — for a `.var` install — unpacks `AddonPackages\DaoSight.VRLive.*.var` and takes them from there. It creates the BepInEx folders if they are missing, so it also works before BepInEx is installed.
+
+No .var can install the native layer for you — that is a VaM limitation, not a packaging choice. VaM sandboxes plugin file writes to `Saves` and `Custom`, so the plugin cannot copy into `BepInEx` itself; the script is the one-time step.
 
 ### Using it
 
@@ -77,7 +80,7 @@ No .var can install the native layer for you — that is a VaM limitation, not a
 - Do **not** load this alongside VRRenderer. Both drive `Time.captureFramerate`, `Camera.onPreRender` and AudioRenderer; running them together kills both.
 - 5 cams/eye at 3840 is a VRAM decision, not a speed decision — check the estimate in the panel before starting on an 8 GB card.
 - VR180's far left/right (±45°–90°) has no field data yet for its horizontal offset; it is unnoticeable in practice but not proven.
-- If another program is listening on port 8899, the panel will call the native layer "not loaded" instead of "port taken" — close whatever holds the port and restart.
+- Port **8899** is how the panel verifies the native layer. If another program holds it, the panel says so — it reads the native layer's own `bind failed 10048` line. Close that program and restart VaM.
 
 ### License & credits
 
