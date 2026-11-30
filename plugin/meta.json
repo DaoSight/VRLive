@@ -1,12 +1,12 @@
-{ 
+﻿{ 
    "licenseType" : "CC BY-SA",
    "creatorName" : "DaoSight", 
    "packageName" : "VRLive", 
    "standardReferenceVersionOption" : "Latest", 
    "scriptReferenceVersionOption" : "Exact", 
-   "description" : "VRLive：Virt-a-Mate 的 VR 视频渲染插件。VR180 / VR360 / 平面的立体画面经 HEVC 编码后实时推流（HLS，带 AAC 音轨）或存为 .h265 文件。", 
+   "description" : "VR180 / VR360 stereo video for Virt-a-Mate. The plugin renders the scene with its own cameras, encodes HEVC with NVENC, and either serves a live HLS stream to your headset or writes .h265 files with an AAC audio track.", 
    "credits" : "Eosin, MacGruber, Élie Michel", 
-   "instructions" : "添加到相机原子。选立体档位与去处（推流 / 存文件）；推流地址形如 http://本机IP:8898/tst_hevc_hls/vr180.m3u8。详见 README.md。", 
+   "instructions" : "Add to a Camera atom: Plugin Manager > Add Plugin > Custom/Scripts/VRLive/VRLive.cslist. The native layer needs a one-time install: run Custom/PluginData/VRLive/install.bat, then restart VaM. The three lines at the top of the panel say what is missing.", 
    "promotionalLink" : "", 
    "programVersion" : "1.22.0.13", 
    "contentList" : [ 

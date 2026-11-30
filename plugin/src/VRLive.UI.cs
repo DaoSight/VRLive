@@ -155,6 +155,18 @@ namespace VrLive
                 // 换路线就把帧率拨到那一路的正确值：60 / 36 不是口味问题，
                 // 是「动画推进方式」和「GPU 吞吐」分别定出来的。
                 ApplyTargetDefaults();
+                // 顺手把场景里所有 Timeline 的时间基准也拨到这条路线该用的那个
+                // （等价于用户自己去点面板上的 All → 按钮）：
+                //   存文件 —— Game time。录的时候锁了 Time.captureFramerate，
+                //     动画必须跟 deltaTime 走才对得上视频帧；跟墙钟走就是慢放。
+                //   推流   —— Real time。没有成片时间轴，音频对齐优先。
+                // 场景加载时 storable 的 restore 也会走这个回调，那时 isLoading 为
+                // 真 —— 跳过，免得光是打开场景就把别人的时间线改了。
+                if (SuperController.singleton == null || !SuperController.singleton.isLoading)
+                {
+                    if (streamHttp) TimelineAllRealTime();
+                    else TimelineAllGameTime();
+                }
                 RefreshStreamTargetLines();
             };
 

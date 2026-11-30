@@ -1,0 +1,88 @@
+# Hub listing copy (English)
+
+Paste-ready text for the Virt-a-Mate Hub item. Sections map to the Hub form:
+**Title** / **Tagline** / **Description** / **Tags**.
+
+---
+
+## Title
+
+VRLive — VR180 / VR360 stereo video for VaM (live HLS + HEVC files)
+
+## Tagline (one line, ~120 chars)
+
+Renders your scene from its own stereo cameras, encodes with NVENC, and either streams it live to your headset or writes .h265 files.
+
+## Description
+
+**VRLive turns any VaM scene into a stereo VR video — live or on disk — without screen recording.**
+
+It adds its own camera rig (VR180 / VR360, one to five cameras per eye), renders the scene at the angular resolution you ask for, and hands the frames to NVENC (HEVC) on your GPU. From there you pick one of two paths:
+
+**1 · Live HLS stream** — the plugin serves MPEG-TS over HTTP on port 8898 with an AAC-LC audio track. Open the .m3u8 in 4XVR, Pico's built-in player, or anything that speaks HLS, and you are watching the scene in the headset while it happens.
+
+**2 · Record to file** — same encoder, written to `Saves\VrLive\<date>.h265` with a matching .wav next to it. A converter script in the same folder turns it into MP4 without you typing a frame rate.
+
+### Why not just capture the desktop?
+
+Because the interesting part is the projection, not the pixels. VRLive renders the scene with its own cameras and its own equirectangular / segmented-sphere materials, so:
+
+- **VR180 and VR360 are real** — two eyes, correct IPD, correct angular resolution, no barrel distortion from a flat mirror projection.
+- **Angular resolution is one slider.** Pick how many pixels each degree of view should get; the plugin sizes the render textures to match, and tells you what that costs in VRAM before you press start.
+- **Per-eye camera count is a quality/speed dial.** 5 cameras per eye is a cubemap — accurate in every direction. 2 is a segmented sphere, noticeably faster on heavy scenes. 1 is a single pass straight ahead, the only setting that can fill a streaming frame rate on a mid-range card.
+- **Half-face mode** skips the hemisphere behind you in VR180 and gives you ~40% more pixels per degree for free — because nobody is looking backwards in a VR180 video.
+
+### Measured on the test box
+
+RTX 3070 8 GB · VaM 1.22.0.13 · Pico Neo3 (1832×1920 per eye)
+
+| Path | Settings | Result |
+| --- | --- | --- |
+| Live HLS | VR180, 1 cam/eye, 1920×1920/eye | 36 fps sustained, 8898 serving to the headset |
+| Record | VR180, 5 cams/eye, 3840/eye | offline quality pass, one animation frame per video frame |
+
+Frame-time breakdown on a heavy scene (95.9 fps): total 10.48 ms — render 1.11 ms, script 2.14 ms, physics **7.23 ms**. Rendering is 11% of the frame. That is why the useful levers here are picture quality and FOV, not fps.
+
+### Requirements
+
+- Virt-a-Mate **1.22.0.13** (Windows, D3D11)
+- NVIDIA GPU with **NVENC HEVC** (GTX 1000 series or newer; 8 GB VRAM recommended for 5 cams/eye)
+- **BepInEx 5.4.23.6** (x64, Unity Mono) with UnityDoorstop 4.6 — the native encoder lives behind it
+- A headset that plays HLS for the streaming path (4XVR, Pico built-in player, VLC, ffplay…)
+
+### Install
+
+1. Drop `DaoSight.VRLive.1.var` into `AddonPackages` (or install from the Hub).
+2. In VaM: select the Camera atom → **Plugin Manager → Add Plugin → Custom/Scripts/VRLive/VRLive.cslist**.
+3. The plugin's first three lines tell you what is missing:
+
+```
+BepInEx:     OK
+Native DLL:  OK
+```
+
+If the second line says anything but OK, the third line is the instruction — usually "run the .bat": the plugin exports `VRLiveNative.dll`, `VRLiveBootstrap.dll` and `install.bat` into `Custom\PluginData\VRLive\`. Double-click `install.bat`, restart VaM once, done. (VaM sandboxes plugin file writes to `Saves` and `Custom`, so the plugin cannot copy into `BepInEx` itself — the script is the only way, and it is a one-time step. It creates the BepInEx folders if they do not exist yet, so you can run it before installing BepInEx.)
+
+No .var can install the native layer for you — that is a VaM limitation, not a packaging choice.
+
+### Using it
+
+- **Output Mode** flips the whole rig for you: *Stream* sets 36 fps / 1920 per eye / 1 cam per eye and switches every VamTimeline in the scene to **Real time**; *Record to File* sets 60 fps / 3840 per eye / 5 cams per eye and switches them to **Game time** (with a locked frame rate, that is what keeps animation and video frames in lockstep instead of slow motion).
+- **Start / Stop** on the panel, or **F12**. ESC still brings the other cameras back — that one is never disabled.
+- Live URL: `http://<your-LAN-IP>:8898/tst_hevc_hls/vr180.m3u8`
+- Recorded files: `Saves\VrLive\` — drag them into `convert_to_mp4.bat` when you are done.
+
+### Known limitations
+
+- Do **not** load this alongside VRRenderer. Both drive `Time.captureFramerate`, `Camera.onPreRender` and AudioRenderer; running them together kills both.
+- 5 cams/eye at 3840 is a VRAM decision, not a speed decision — check the estimate in the panel before starting on an 8 GB card.
+- VR180's far left/right (±45°–90°) has no field data yet for its horizontal offset; it is unnoticeable in practice but not proven.
+- If another program is listening on port 8899, the panel will call the native layer "not loaded" instead of "port taken" — close whatever holds the port and restart.
+
+### License & credits
+
+CC BY-SA. Renders on top of Eosin's VRRenderer materials and MacGruber's utilities; the spherical projection work follows Élie Michel's articles. Full text ships in `Custom/Scripts/VRLive/LICENSE.txt`.
+
+## Tags
+
+vr180, vr360, 360 video, stereo, stereoscopic, hls, streaming, hevc, h265, nvenc, video export, record, camera, timeline
