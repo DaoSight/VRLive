@@ -88,6 +88,8 @@ namespace VrLive
         // 外部就再也碰不到这个歧义。
         // 2026-11-30 为查「点加载到出画面慢 / 移除慢」临时开过 true，量完已改回
         // false（v1.4.4 发行版）。下次要再查，改这一行即可。
+        // 同日又开过两次：preloader 崩溃检测为什么没触发、健康面板状态表重排后
+        // 各档是否正确。**查完必须改回 false —— v1.4.6 发行版是 false。**
         static readonly bool DEBUG_LOG = false;
 
         // ---- 预览基准日志 ----

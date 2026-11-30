@@ -214,15 +214,32 @@ namespace VrLive
             //
             // 「原生层 OK」上面已经有了，这里不能重复 —— LocEn 是 Dictionary，
             // 同一个 key 写两次会在建表时抛 ArgumentException。
-            { "异常",                                 "Bad" },
-            { "缺失",                                 "Missing" },
-            { "未加载",                               "Not loaded" },
+            // 措辞对齐 2026-11-30 定的状态表：BepInEx 行三红一橙一绿，
+            //   OK（绿）    = 本次进程里原生确实被加载起来
+            //   安装存在（橙）= 文件齐、preloader 没崩，但这次没验到原生
+            //   安装异常（红）= 目录在但装不全，或 preloader 每次启动都崩
+            //   安装缺失（红）= 连 BepInEx 目录都没有
+            // Native 行：OK（绿，8899 回 HELLO）/ 已加载（橙，日志证明跑过但端口不通）
+            //   / 文件存在（橙，只有文件）/ 文件缺失（红）
+            { "安装异常",                             "Broken install" },
+            { "安装缺失",                             "Not installed" },
+            { "安装存在",                             "Installed" },
+            { "已加载",                               "Loaded" },
+            { "文件存在",                             "Files found" },
+            { "文件缺失",                             "Files missing" },
+            { "重装 BepInEx 5.4.23.6",                "Reinstall BepInEx 5.4.23.6" },
             { "原生层不可用，热键已忽略",             "Native layer unavailable - hotkey ignored" },
-            { "请安装 / 修复 BepInEx",                "Install / fix BepInEx pls" },
-            { "运行下方的 .bat 并重启 VAM",            "Run .bat below and restart VAM" },
-            { "请重启 VAM",                           "Restart VAM pls" },
-            { "dll 缺失，重装插件",                   "dll missing - reinstall plugin" },
-            { "端口 8899 被占，先关掉占用它的程序",   "Port 8899 taken - close the other app" }
+            { "准备就绪",                             "Ready" },
+            { "原生层启动失败，请重启 VaM",            "Native layer failed to start - restart VaM" },
+            { "无法定位 VaM 目录",                    "Can't locate the VaM folder" },
+            { "8899 被占用，关掉那个程序",            "8899 is in use - close that app" },
+            { "安装 BepInEx，并运行下方的 .bat",       "Install BepInEx, then run the .bat below" },
+            { "安装 BepInEx，然后重启 VaM",            "Install BepInEx, then restart VaM" },
+            { "安装 BepInEx，然后手动复制 dll",        "Install BepInEx, then copy the DLLs by hand" },
+            { "运行下方的 .bat，然后重启 VaM",         "Run the .bat below, then restart VaM" },
+            { "无法写入 PluginData，请手动复制 dll",   "Cannot write to PluginData, copy the DLLs by hand" },
+            { "重启 VaM。若重启后依旧如此，请重新安装 BepInEx 5.4.23.6",
+              "Restart VaM. If it still fails, reinstall BepInEx 5.4.23.6" }
         };
 
         string T(string zh)
