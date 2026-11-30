@@ -17,6 +17,10 @@ Renders your scene from its own stereo cameras, encodes with NVENC, and either s
 
 **VRLive turns any VaM scene into a stereo VR video — live or on disk — without screen recording.**
 
+It captures your scene — the one running in VaM on the desktop — as a live VR video stream and hands it to the headset over m3u8 (a small HTTP server on port 8898).
+
+Built on Eosin's VRRenderer, with the rendering job moved entirely onto the GPU. That is what lets 1 cam/eye mode hold a frame rate no CPU-bound path could reach. The trade-off is a native DLL that has to be loaded through BepInEx. The health check at the top of the panel tells you whether BepInEx and that DLL are actually working, and on first load it walks you through the one-time manual install.
+
 It adds its own camera rig (VR180 / VR360, one to five cameras per eye), renders the scene at the angular resolution you ask for, and hands the frames to NVENC (HEVC) on your GPU. From there you pick one of two paths:
 
 **1 · Live HLS stream** — the plugin serves MPEG-TS over HTTP on port 8898 with an AAC-LC audio track. Open the .m3u8 in 4XVR, Pico's built-in player, or anything that speaks HLS, and you are watching the scene in the headset while it happens.
@@ -82,7 +86,7 @@ No .var can install the native layer for you — that is a VaM limitation, not a
 
 ### License & credits
 
-CC BY-SA. Renders on top of Eosin's VRRenderer materials and MacGruber's utilities; the spherical projection work follows Élie Michel's articles. Full text ships in `Custom/Scripts/VRLive/LICENSE.txt`.
+CC BY-SA. Special thanks to **Eosin** for his fantastic work on VRRenderer — the stereo camera rig, the equirectangular and segmented-sphere materials, and the projection maths this plugin stands on. MacGruber's utilities and Élie Michel's articles did the rest. Full license text ships in `Custom/Scripts/VRLive/LICENSE.txt`.
 
 ## Tags
 
