@@ -36,16 +36,14 @@ Because the interesting part is the projection, not the pixels. VRLive renders t
 
 RTX 3070 8 GB · VaM 1.22.0.13 · Pico Neo3 (1832×1920 per eye)
 
-| Path | Settings | Result |
-| --- | --- | --- |
-| Live HLS | VR180, 1 cam/eye, 1920×1920/eye | 36 fps sustained, 8898 serving to the headset |
-| Record | VR180, 5 cams/eye, 3840/eye | offline quality pass, one animation frame per video frame |
+- **Live HLS** — VR180, 1 cam/eye, 1920×1920/eye: 36 fps sustained, 8898 serving to the headset
+- **Record** — VR180, 5 cams/eye, 3840/eye: offline quality pass, one animation frame per video frame
 
 Frame-time breakdown on a heavy scene (95.9 fps): total 10.48 ms — render 1.11 ms, script 2.14 ms, physics **7.23 ms**. Rendering is 11% of the frame. That is why the useful levers here are picture quality and FOV, not fps.
 
 ### Requirements
 
-- Virt-a-Mate **1.22.0.13** (Windows, D3D11)
+- Virt-a-Mate **1.22.0.13** (Windows, D3D11). Also runs on 1.20.77.3 — the panel and the native layer were both verified there.
 - NVIDIA GPU with **NVENC HEVC** (GTX 1000 series or newer; 8 GB VRAM recommended for 5 cams/eye)
 - **BepInEx 5.4.23.6** (x64, Unity Mono) with UnityDoorstop 4.6 — the native encoder lives behind it
 - A headset that plays HLS for the streaming path (4XVR, Pico built-in player, VLC, ffplay…)
@@ -56,11 +54,11 @@ Frame-time breakdown on a heavy scene (95.9 fps): total 10.48 ms — render 1.11
 2. In VaM: select the Camera atom → **Plugin Manager → Add Plugin → Custom/Scripts/VRLive/VRLive.cslist**.
 3. The panel's first two lines are the status; the third line is what to do about it.
 
-```
-BepInEx:     OK  |  Installed  |  Broken  |  Missing
-Native DLL:  OK  |  Loaded     |  Files present  |  Files missing
-             <one sentence: the next thing to do>
-```
+   `BepInEx:` → **OK** / Installed / Broken / Missing
+
+   `Native DLL:` → **OK** / Loaded / Files present / Files missing
+
+   third line → one sentence: the next thing to do
 
 Green only appears when the native layer is **verified running** — it answered on port 8899 this session, or its own log says it started. `Installed` and `Files present` are amber on purpose: the bits are on disk, nothing has confirmed they run yet.
 
