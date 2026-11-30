@@ -88,6 +88,8 @@ No .var can install the native layer for you — that is a VaM limitation, not a
 
 CC BY-SA. Special thanks to **Eosin** for his fantastic work on VRRenderer — the stereo camera rig, the equirectangular and segmented-sphere materials, and the projection maths this plugin stands on. MacGruber's utilities and Élie Michel's articles did the rest. Full license text ships in `Custom/Scripts/VRLive/LICENSE.txt`.
 
+Source, since some of you will want to look before loading a DLL: https://github.com/DaoSight/VRLive — the health check reads your VaM logs and listens on port 8899, and that repo is where you can verify it does nothing else. Bug reports with a log excerpt are welcome as issues; Hub comments are bad at attaching files.
+
 ## Tags
 
 vr180, vr360, 360 video, stereo, stereoscopic, hls, streaming, hevc, h265, nvenc, video export, record, camera, timeline
