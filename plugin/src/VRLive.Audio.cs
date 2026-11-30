@@ -394,7 +394,7 @@ namespace VrLive
 
             audioCapturing = true;
 
-            // SilentLog 被 DEBUG_LOG 挡着（默认 false），这条必须真进 output_log。
+            // 走 NativeLog（写 VRLiveNative.log），同样受 DEBUG_LOG 管。
             NativeLog("audio start (ts): " + audioSampleRate + "Hz " + audioChannels + "ch"
                 + " open=" + openMs.ToString("F0") + "ms"
                 + " captureFramerate=" + Time.captureFramerate

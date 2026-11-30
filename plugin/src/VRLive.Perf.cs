@@ -79,9 +79,15 @@ namespace VrLive
         private bool b180Degrees = true;
 
         // ---- 日志 ---------------------------------------------------------
-        // 不再往 VaM 的消息记录里写任何东西。原来的 LogMessage / LogError 调用点
-        // 全部换成了这两个壳子，默认静音。要排查时把 DEBUG_LOG 改成 true，
-        // 或者看原生层的 VRLiveNative.log（那边只记状态和错误）。
+        // 发行版 DEBUG_LOG = false：**托管侧一条日志都不写**，output_log.txt 里
+        // 不会出现任何 VRLive 的行。要排查时改成 true，三种壳子会同时开口。
+        //
+        // 所有日志必须走下面三个壳子，禁止在业务代码里直接调 Debug.Log ——
+        // VRLive.cs 引了 System.Diagnostics（Process / Stopwatch），裸写 Debug
+        // 会和 System.Diagnostics.Debug 撞名，报 CS104 歧义；壳子内部用全名，
+        // 外部就再也碰不到这个歧义。
+        // 2026-11-30 为查「点加载到出画面慢 / 移除慢」临时开过 true，量完已改回
+        // false（v1.4.4 发行版）。下次要再查，改这一行即可。
         static readonly bool DEBUG_LOG = false;
 
         // ---- 预览基准日志 ----
@@ -119,6 +125,13 @@ namespace VrLive
         static void SilentErr(string s)
         {
             if (DEBUG_LOG) SuperController.LogError(s);
+        }
+
+        // 唯一的日志出口。内部写全名 UnityEngine.Debug，避开 System.Diagnostics.Debug。
+        // 只进 output_log.txt，不弹 VaM 消息、不在界面亮红字。
+        static void DebugLog(string s)
+        {
+            if (DEBUG_LOG) UnityEngine.Debug.Log(s);
         }
 
         // 把 "HEVC 5120x2560 60Mbps  60 frames / 2287.0 ms = 26.2 fps  0.05 MB  -> 路径"
@@ -168,7 +181,7 @@ namespace VrLive
                 LogLine("# 采样写进 VaM 的 output_log.txt（搜 VRLive |），面板上同时显示最新一行。");
                 LogLine("# 时间 | fps | 投影 | 立体 | 预览贴图 | 立方体面 | 等距柱状 | 最终输出 | MSAA | 后处理 | 命令缓冲 | 面数 | 渲 ms 占 % 峰");
                 logReady = true;
-                UnityEngine.Debug.Log("VRLive: 性能采样已启动，1 秒/行，搜 VRLive |");
+                DebugLog("VRLive: 性能采样已启动，1 秒/行，搜 VRLive |");
             }
             catch (Exception e)
             {
@@ -235,7 +248,7 @@ namespace VrLive
 
         // 采样行的落地。开相机时主界面看不见，必须能从外部读到。
         //
-        // 只有一条路：UnityEngine.Debug.Log → BepInEx 落进 output_log.txt。
+        // 只有一条路：DebugLog → UnityEngine.Debug.Log → BepInEx 落进 output_log.txt。
         // VaM 的沙箱把整个 System.IO 命名空间列为禁止引用（编译期 SecurityException，
         // NamespaceRestriction），插件自己写不了文件；FileManagerSecure 又要每次
         // 手动点放行。所以别想着「顺手写个本地日志文件」了，走不通。
@@ -243,8 +256,7 @@ namespace VrLive
         // 不走 SuperController.LogMessage：那个会往游戏内的消息条刷，每秒一条没法看。
         void EmitPerfLine(string line)
         {
-            try { UnityEngine.Debug.Log("VRLive | " + line); }
-            catch (Exception) { }
+            DebugLog("VRLive | " + line);
         }
 
         string SampleLine(float fps)

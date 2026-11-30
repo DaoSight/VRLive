@@ -125,6 +125,10 @@ namespace VrLive
             streamToggleButton = Utils.SetupButton(this, "▶ 开始", ToggleStreamFromUi, false);
             LocReg(streamToggleButton, "▶ 开始");
 
+            // 原生层没就绪就把这个按钮锁上：BepInEx 没装、dll 没到位的时候，
+            // 点它只会得到一句「连不上 8899」，还得等十几秒超时。原因写在下面那行。
+            HealthInit();
+
             // ===================== 4. 状态两行 + 复制 =====================
             // 第一行：帧率 / 尺寸 / 已送帧数
             // 第二行：推流地址，或存文件的目录（只到目录，不带文件名）
@@ -838,7 +842,11 @@ namespace VrLive
 
             // 渲染总开关关着的时候相机根本起不来（equirect 纹理不存在）。
             // 与其让人点了再吃一句「先开渲染总开关」，不如直接把按钮置灰。
-            bool usable = !busy && (streamOn || previewChooser == null || previewChooser.val);
+            //
+            // 原生层不健康时同理：控制端口连不上，点下去要等二十秒超时才报错。
+            // 故障原因由 HealthTick 写在按钮下面那行。
+            bool usable = !busy && !HealthBlocksStart()
+                && (streamOn || previewChooser == null || previewChooser.val);
             streamToggleButton.button.interactable = usable;
 
             // 不依赖 UIDynamicButton 里那个字段叫什么：从 Button 往下找 Text，

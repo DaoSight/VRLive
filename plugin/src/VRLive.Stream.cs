@@ -1228,8 +1228,8 @@ namespace VrLive
                 + wallMbps.ToString("F1") + "Mbps" + (IsZh ? "・" : " · ")
                 + metric + "  " + verdict;
 
-            // SilentLog 被 DEBUG_LOG 挡着（默认 false），这条必须真进 output_log.txt，
-            // 否则录完想知道「实际花了多少」还是得自己算文件大小。
+            // 走 EmitPerfLine → DebugLog，受 DEBUG_LOG 管（发行版静音）。
+            // 排查码率时把 DEBUG_LOG 改 true，「实际花了多少」就有一行。
             EmitPerfLine("码率 | 实际 " + lastBitrateNote
                 + "（" + frames + " 帧 / " + secs.ToString("F0") + "s，设定 " + streamMbps + "Mbps）");
             RefreshBitrateInfo();

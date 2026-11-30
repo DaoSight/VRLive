@@ -16,7 +16,7 @@ LilyRender360 shader（MIT）。许可见文末。
 
 ## 安装
 
-最省事的方式：把 `Release/v1.4.3.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
+最省事的方式：把 `Release/v1.4.4.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
 包里的路径就是相对根目录排的，两个 DLL、插件本体、转 mp4 的批处理会各自归位，
 不用手动挪任何文件。下面几小节是为什么这么装、装完怎么验。
 
@@ -311,12 +311,13 @@ C# 那一层不用编译 —— VaM 加载场景时按 `VRLive.cslist` 现场编
 所以仓库里也没有 `.csproj`：它只是 IDE 补全用的，里面的 `HintPath` 是按 `Custom/Scripts/VRLive`
 这个位置写的相对路径，挪出来就是错的。
 
-`dist/` 里两个 DLL 是 v1.4.3 的构建产物，不想装编译器的直接拷：
+`dist/` 里那两份 DLL 是 v1.4.4 的构建产物，旁边的 `install.bat` 负责把它们放进 BepInEx；
+不想装编译器的直接拷：
 
 | 文件                    | sha256 前 16 位      |
 | --------------------- | ------------------ |
-| `VRLiveNative.dll`    | `0188bdd7abda3750` |
-| `VRLiveBootstrap.dll` | `27b4c835727c434f` |
+| `VRLiveNative.dll`    | `96f9d644caf4c78e` |
+| `VRLiveBootstrap.dll` | `05d48bccef0df13a` |
 
 ## 验证过的运行环境
 

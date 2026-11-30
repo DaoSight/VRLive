@@ -910,11 +910,10 @@ namespace VrLive
         // 相机清单必须真进 output_log.txt：
         //   SilentLog 被 DEBUG_LOG 挡着（默认 false），走它是空函数；
         //   SuperController.LogMessage 会往游戏内的消息条刷，一次隐藏刷五六条没法看。
-        // 所以直接 Debug.Log，前缀跟性能采样一样用 "VRLive |"。
+        // 所以走 DebugLog（= UnityEngine.Debug.Log），前缀跟性能采样一样用 "VRLive |"。
         static void CamLog(string s)
         {
-            try { UnityEngine.Debug.Log("VRLive | " + s); }
-            catch (Exception) { }
+            DebugLog("VRLive | " + s);
         }
 
         void SetOtherCamerasHidden(bool hide)

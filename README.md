@@ -18,7 +18,7 @@ Eosin's original code is still in the plugin, together with **MacGruber**'s Esse
 
 ## Installation
 
-The easy way: extract `Release/v1.4.3.zip` into the VaM root folder (the one containing
+The easy way: extract `Release/v1.4.4.zip` into the VaM root folder (the one containing
 `VaM.exe`). Paths inside the archive are relative to the root, so the two DLLs, the plugin
 and the mp4 conversion batch file all land in place — nothing to move by hand. The sections
 below cover why it has to be installed this way and how to verify it worked.
@@ -369,13 +369,14 @@ scene loads, so edit, save, reload the scene. That's also why there's no `.cspro
 it only exists for IDE completion, and its `HintPath` is a relative path written for the
 `Custom/Scripts/VRLive` location. Move it elsewhere and it's wrong.
 
-The two DLLs in `dist/` are the v1.4.3 build artifacts, for anyone who'd rather not install a
+The DLLs in `dist/` are the v1.4.4 build artifacts (`install.bat` next to them
+copies both into BepInEx for you), for anyone who'd rather not install a
 compiler:
 
 | File                  | first 16 hex of sha256 |
 | --------------------- | ---------------------- |
-| `VRLiveNative.dll`    | `0188bdd7abda3750`     |
-| `VRLiveBootstrap.dll` | `27b4c835727c434f`     |
+| `VRLiveNative.dll`    | `96f9d644caf4c78e`     |
+| `VRLiveBootstrap.dll` | `05d48bccef0df13a`     |
 
 ## Tested environment
 

@@ -63,10 +63,21 @@ namespace VrLive
         // 二十几个字节，不再有 50 MB/帧 的回读和 socket 写入。
         const int NATIVE_PORT = 8899;
 
+        // 本机 loopback 连接预算。原生层在跑时是亚毫秒级；没在跑时这台机器的
+        // connect 要 2 秒才回 ECONNREFUSED（见 TcpConnect），所以必须设上限。
+        // 原生层在跑时 loopback 是亚毫秒级的，150 ms 已是百倍余量；这个值同时
+        // 决定了「原生层没加载时移除插件白等多久」（SHUTDOWN 一条）。
+        const int CONNECT_BUDGET_MS = 150;
+
         // 常驻控制通道（见 NativeCommand）
         TcpClient nativeClient;
         NetworkStream nativeStream;
         readonly object nativeLock = new object();
+
+        // 这个实例**是否真的连上过**原生层。teardown 用它决定要不要发 SHUTDOWN：
+        // 没连上过还发，就只能在 Connect 上空等一个预算（原生层没加载时就是纯浪费
+        // —— 移除插件本来 303 ms，其中一半是这条命令的 150 ms）。
+        bool nativeLinked;
 
         // 帧数据通道：和控制在物理上分开。
         // 控制通道是文本行协议，每帧 7.4MB 的二进制灌进去会把行解析搅烂，
@@ -429,8 +440,11 @@ namespace VrLive
         }
 
         // 要留痕但不该进 VaM 消息记录的东西送原生层，写进 VRLiveNative.log。
+        // 受同一个 DEBUG_LOG 管：发行版直接返回，连 8899 的 LOG 命令都不发 ——
+        // 这样「release 一条日志不写」是字面意义上的成立，不只是 output_log 里干净。
         void NativeLog(string s)
         {
+            if (!DEBUG_LOG) return;
             try { NativeCommand("LOG " + s.Replace("\n", " "), 2); }
             catch (Exception) { }
         }
@@ -515,6 +529,42 @@ namespace VrLive
             }
         }
 
+        // ---------------- 连接 ----------------
+
+        // **所有到 127.0.0.1 的连接都必须走这里，禁止直接 Connect。**
+        //
+        // 2026-11-30 实测（本机、原生层没跑、8899 没人监听）：
+        //   python: connect 127.0.0.1:8899 -> WinError 10061，耗时 **2014 ms**
+        // 正常 Windows 对本地关闭端口是立刻回 RST（<1 ms），这台机器要 2 秒
+        // —— 有东西在中间拖（防火墙/杀软 hook loopback 的典型表现）。
+        // 同步 Connect 就把这 2 秒原封不动压在主线程上：
+        //   · 健康探测 6 次 = 12 秒，加载后每秒卡一下，表现为「点开 UI 很慢」
+        //   · 移除插件时 STOP + SHUTDOWN 各 2 秒 = OnDestroy 4062 ms
+        //
+        // 用 BeginConnect + 有界等待，把「连接」变成最多 budgetMs。原生层真在
+        // 跑的时候 loopback 是亚毫秒级的，50（探测）~150（命令通道）ms 绰绰有余。
+        static bool TcpConnect(TcpClient c, string host, int port, int budgetMs)
+        {
+            if (budgetMs <= 0) budgetMs = 50;
+            try
+            {
+                IAsyncResult ar = c.BeginConnect(host, port, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(budgetMs, false))
+                {
+                    // 到点没连上：直接放弃，别等 EndConnect（它会一直等到超时）。
+                    try { c.Close(); } catch (Exception) { }
+                    return false;
+                }
+                c.EndConnect(ar);
+                return true;
+            }
+            catch (Exception)
+            {
+                try { c.Close(); } catch (Exception) { }
+                return false;
+            }
+        }
+
         // 只发不收。每帧一次的路径专用 —— 见 StreamPushFrame 里的死锁说明。
         void NativeSend(string request)
         {
@@ -549,13 +599,16 @@ namespace VrLive
 
             TcpClient client = new TcpClient();
             client.NoDelay = true;
-            client.Connect("127.0.0.1", NATIVE_PORT);
+            // 见 TcpConnect 的注释：原生层没跑时这台机器上同步 Connect 要 2 秒。
+            if (!TcpConnect(client, "127.0.0.1", NATIVE_PORT, CONNECT_BUDGET_MS))
+                throw new Exception("原生层端口 " + NATIVE_PORT + " 连不上（超时）");
             client.ReceiveTimeout = 20000;
             client.SendTimeout = 20000;
 
             NetworkStream ns = client.GetStream();
             nativeClient = client;
             nativeStream = ns;
+            nativeLinked = true;
 
             ReadNativeLine(client.Client, ns, 1500);   // 握手行 HELLO ...，丢掉
 
@@ -574,7 +627,8 @@ namespace VrLive
             TcpClient c = new TcpClient();
             c.NoDelay = true;
             c.SendTimeout = 8000;
-            c.Connect("127.0.0.1", port);
+            if (!TcpConnect(c, "127.0.0.1", port, CONNECT_BUDGET_MS))
+                throw new Exception("帧通道 " + port + " 连不上（超时）");
             frameClient = c;
             frameStream = c.GetStream();
             frameSendBytes = 0;

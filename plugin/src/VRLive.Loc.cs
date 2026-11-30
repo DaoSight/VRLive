@@ -207,7 +207,22 @@ namespace VrLive
             { "场景里没有 Timeline 插件",             "No Timeline plugin in this scene" },
             { "读不到",                               "unreadable" },
             { "未知",                                 "unknown" },
-            { "无",                                   "none" }
+            // ---------- 原生层健康检查（VRLive.Health.cs）----------
+            // 面板是三行：`BepInEx: <值>` / `Native DLL: <值>` / `Suggestion: <动作>`。
+            // 字段名（BepInEx / Native DLL / Suggestion）是技术名词，固定英文不翻。
+            // 要翻的只有「值」和「动作」。
+            //
+            // 「原生层 OK」上面已经有了，这里不能重复 —— LocEn 是 Dictionary，
+            // 同一个 key 写两次会在建表时抛 ArgumentException。
+            { "异常",                                 "Bad" },
+            { "缺失",                                 "Missing" },
+            { "未加载",                               "Not loaded" },
+            { "原生层不可用，热键已忽略",             "Native layer unavailable - hotkey ignored" },
+            { "请安装 / 修复 BepInEx",                "Install / fix BepInEx pls" },
+            { "运行下方的 .bat 并重启 VAM",            "Run .bat below and restart VAM" },
+            { "请重启 VAM",                           "Restart VAM pls" },
+            { "dll 缺失，重装插件",                   "dll missing - reinstall plugin" },
+            { "端口 8899 被占，先关掉占用它的程序",   "Port 8899 taken - close the other app" }
         };
 
         string T(string zh)
@@ -399,8 +414,8 @@ namespace VrLive
             for (int i = 0; i < locChoosers.Count && i < 8; i++)
                 vals += " [" + (locChooserTexts[i] != null ? locChooserTexts[i].text : "-") + "]";
 
-            // 这条必须真进 output_log：SilentLog 被 DEBUG_LOG 挡着（默认 false）。
-            UnityEngine.Debug.Log("VRLive | 界面自检：标题残留中文 " + n + " 条" + bad
+            // 走 DebugLog（DEBUG_LOG=false 即发行版时静音）；排查界面残留中文时改 true。
+            DebugLog("VRLive | 界面自检：标题残留中文 " + n + " 条" + bad
                 + " ｜ 下拉当前值未定位 " + badc + " 个" + badk
                 + " ｜ 顶栏现文：" + vals);
         }
@@ -486,6 +501,8 @@ namespace VrLive
             RefreshBitrateInfo();
             RefreshStreamTargetLines();
             RefreshTimelineInfo();
+            // 原生层那三行也是拼出来的（带颜色标签），不重算会停在旧语言。
+            if (healthProbed) ApplyHealthText();
         }
 
         void OnLanguageChanged()

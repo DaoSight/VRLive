@@ -9,6 +9,12 @@
 //   <VaM>\BepInEx\plugins\VRLiveBootstrap.dll   (this assembly)
 //   <VaM>\BepInEx\VRLive\VRLiveNative.dll       (VRL_STANDALONE build)
 //
+// Self-heal: if VRLiveNative.dll is missing, this plugin copies it from
+//   <VaM>\Custom\Scripts\VRLive\dist\VRLiveNative.dll
+// and loads it right away (no restart needed). If the copy fails it loads
+// straight from dist. This has to live here: the VaM cslist sandbox bans the
+// whole System.IO namespace, so VRLive.cs cannot even call File.Exists.
+//
 // Diagnostics:
 //   BepInEx's own disk log turned out to be stale on this install, so this
 //   plugin writes its own trace to <VaM>\VRLive_bootstrap.log. If that file is
@@ -68,12 +74,22 @@ namespace VRLiveBootstrap
             }
         }
 
+        // 这个文件只留**本次运行**：第一次写入用 FileMode.Create 截断，之后追加。
+        // 原来是 AppendAllText，日志会随着启动次数一直长下去。
+        private static bool _traceStarted;
+
         private static void Trace(string msg)
         {
             try
             {
-                File.AppendAllText(Path.Combine(VamRoot, "VRLive_bootstrap.log"),
-                    DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine);
+                string path = Path.Combine(VamRoot, "VRLive_bootstrap.log");
+                FileMode mode = _traceStarted ? FileMode.Append : FileMode.Create;
+                using (FileStream fs = new FileStream(path, mode, FileAccess.Write, FileShare.ReadWrite))
+                using (StreamWriter sw = new StreamWriter(fs))
+                {
+                    sw.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg);
+                }
+                _traceStarted = true;
             }
             catch { }
         }
@@ -88,22 +104,53 @@ namespace VRLiveBootstrap
                 Trace("native dll=" + dll + " exists=" + File.Exists(dll));
                 Logger.LogInfo("native dll: " + dll);
 
+                // ---- 自愈：dll 没到位就从插件目录 dist\ 补一份 ----
+                // 这件事只能在 BepInEx 这一侧做：VaM 的 cslist 沙箱用 Cecil 扫 TypeRef，
+                // 把 System.IO 整个命名空间禁掉（"The namespace 'System.IO' is
+                // prohibited"），托管脚本连 File.Exists 都写不了，更别说复制。
+                // 这里在 LoadLibrary **之前**跑，补完当场就能加载，用户不必重启。
+                string load = dll;
                 if (!File.Exists(dll))
                 {
-                    Trace("ERROR native dll not found");
-                    Logger.LogError("native dll not found - run build_bepinex.bat first");
-                    return;
+                    string dist = Path.Combine(Path.Combine(Path.Combine(VamRoot, "Custom"), "Scripts"), "VRLive");
+                    dist = Path.Combine(Path.Combine(dist, "dist"), "VRLiveNative.dll");
+                    Trace("heal: dist=" + dist + " exists=" + File.Exists(dist));
+                    if (File.Exists(dist))
+                    {
+                        try
+                        {
+                            string dir = Path.GetDirectoryName(dll);
+                            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                                Directory.CreateDirectory(dir);
+                            File.Copy(dist, dll, false);
+                            Trace("heal: copied dist -> " + dll);
+                            Logger.LogInfo("healed: copied VRLiveNative.dll from dist");
+                        }
+                        catch (Exception e)
+                        {
+                            // 复制失败（权限 / 目标被占）就直接从 dist 加载：
+                            // 本次运行照样能用，下次用户重装时自然归位。
+                            Trace("heal: copy failed " + e.GetType().Name + " - loading from dist");
+                            load = dist;
+                        }
+                    }
+                    else
+                    {
+                        Trace("ERROR native dll not found and no dist copy");
+                        Logger.LogError("native dll not found - run build_bepinex.bat first");
+                        return;
+                    }
                 }
 
-                _lib = LoadLibraryW(dll);
+                _lib = LoadLibraryW(load);
                 if (_lib == IntPtr.Zero)
                 {
                     int err = Marshal.GetLastWin32Error();
-                    Trace("ERROR LoadLibraryW err=" + err);
+                    Trace("ERROR LoadLibraryW err=" + err + " path=" + load);
                     Logger.LogError("LoadLibrary failed, err=" + err);
                     return;
                 }
-                Trace("LoadLibraryW ok, handle=" + _lib.ToInt64().ToString("X"));
+                Trace("LoadLibraryW ok, path=" + load + " handle=" + _lib.ToInt64().ToString("X"));
 
                 IntPtr pPing = GetProcAddress(_lib, "VRLive_Ping");
                 IntPtr pInit = GetProcAddress(_lib, "VRLive_Init");

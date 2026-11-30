@@ -525,6 +525,12 @@ namespace VrLive
         private FreeControllerV3 mySelectedController = null;
         private bool myNeedSetup = true;
 
+        // 加载耗时埋点：Init 结束 / 首次 Setup 结束各打一行（DEBUG_LOG 控制）。
+        // 「点加载到出画面」= Init + VaM 自己的面板收尾 + 首次 Setup（建 RT、编 shader），
+        // 只有把这三段分开计时，才知道慢在谁身上。
+        private float tInitEnd;
+        private bool firstSetupLogged;
+
         public static readonly string SCREENSHOT_DIRECTORY = "Saves/VR_Renders/";
         string myLilyRenderBundleURL = null;
         float lilyRetryAt;      // 下次允许重发 shaderbundle 请求的时刻（unscaledTime）
@@ -565,6 +571,9 @@ namespace VrLive
 
         public override void Init()
         {
+            // 计时埋点：加载慢的时候要知道慢在哪一段（BuildUI / 资产包 / 其余）。
+            // 只打一行，正常用户看不出区别，排查时是唯一的依据。
+            float tInit = Time.realtimeSinceStartup;
             myNeedSetup = true;
 
             myLilyRenderBundleURL = Utils.GetPluginPath(this) + "/VRRenderer.shaderbundle";
@@ -584,6 +593,7 @@ namespace VrLive
             myContainingAtom = containingAtom;
 
             BuildUI();
+            float tUi = Time.realtimeSinceStartup;
 
             timestamps = new List<float>(500);
 
@@ -637,6 +647,12 @@ namespace VrLive
             myNeedSetup = true;
 
             PreviewLogInit();
+
+            // 走 DebugLog 壳子：DEBUG_LOG=false 时整条不执行（发行版零日志），
+            // 排查加载慢时把它改 true 才有这一行。
+            DebugLog("[VRLive] Init 用时 " + ((Time.realtimeSinceStartup - tInit) * 1000f).ToString("F0")
+                + " ms，其中 BuildUI " + ((tUi - tInit) * 1000f).ToString("F0") + " ms");
+            tInitEnd = Time.realtimeSinceStartup;
         }
 
         // 「整个进程要走了」的标记。Unity 在销毁对象之前先调 OnApplicationQuit，
@@ -648,7 +664,7 @@ namespace VrLive
             quitting = true;
             // 打点：退出排查用。下一行出现 = 我们的退出分支进来了；
             // 若卡死日志里没有这一行，说明卡在我们之前，跟插件的收尾无关。
-            try { SuperController.LogMessage("[VRLive] teardown-v2: OnApplicationQuit"); } catch (Exception) { }
+            try { DebugLog("[VRLive] teardown-v2: OnApplicationQuit"); } catch (Exception) { }
 
             // ── 退出卡死的病根（不在我们这边） ──────────────────────────────
             // 2026-11-20 抓栈定位：主线程永远停在 mono_unity_jit_cleanup ->
@@ -673,7 +689,8 @@ namespace VrLive
 
         private void OnDestroy()
         {
-            try { SuperController.LogMessage("[VRLive] teardown-v2: OnDestroy 开始"); } catch (Exception) { }
+            float tDestroy = Time.realtimeSinceStartup;
+            try { DebugLog("[VRLive] teardown-v2: OnDestroy 开始"); } catch (Exception) { }
             // 每一组收尾各自 try。以前是一个大 try 包住全部，结果 AudioListener
             // 那段在对象已在销毁时报空引（日志里的 "Can't add component to object
             // that is being destroyed" 就是它），后面的清理全被跳过。
@@ -710,7 +727,12 @@ namespace VrLive
                     // 让原生控制线程自己收摊，进程退出时就不用去强杀一个还阻塞在
                     // accept 里的线程。注意它的回复可能永远不来（对方已经 close），
                     // 所以里面靠 Poll 截止，不会无限等。
-                    NativeCommand("SHUTDOWN", 1);
+                    //
+                    // 只在「这个实例连上过原生层」或「探测说原生层是活的」时才发：
+                    // 原生层根本没加载的时候，这条命令只会在 Connect 上空等一个
+                    // 连接预算（150 ms），换来一个必然的异常。
+                    if (nativeLinked || natState == NAT_OK)
+                        NativeCommand("SHUTDOWN", 1);
                 }
             }
             catch (Exception) { }
@@ -799,7 +821,12 @@ namespace VrLive
             // 代价只是几个 MB 的 bundle 常驻，比起「黑屏且无从恢复」划算得多。
             // myLilyRenderBundleURL / myDownsampleBundleURL 保留，供重新请求用。
 
-            try { SuperController.LogMessage("[VRLive] teardown-v2: OnDestroy 结束"); } catch (Exception) { }
+            try
+            {
+                DebugLog("[VRLive] teardown-v2: OnDestroy 结束 " 
+                    + ((Time.realtimeSinceStartup - tDestroy) * 1000f).ToString("F0") + " ms");
+            }
+            catch (Exception) { }
         }
 
         bool requestingSetup;
@@ -815,7 +842,7 @@ namespace VrLive
                 if (!hudErrorLogged)
                 {
                     hudErrorLogged = true;
-                    try { UnityEngine.Debug.Log("VRLive | HUD 异常（只报第一次）：" + e); } catch (Exception) { }
+                    try { DebugLog("VRLive | HUD 异常（只报第一次）：" + e); } catch (Exception) { }
                 }
             }
 
@@ -941,6 +968,9 @@ namespace VrLive
                 // 正常情况下这一句只是 30 来次字符串比较。
                 LocWatch();
 
+                // 原生层健康检查：启动后几秒内探几次，出结果就不再跑。
+                HealthTick();
+
                 // 按钮冷却到点就恢复可点。忙的时候已经置灰，不用每帧重刷。
                 if (!streamBusy && streamBusyUntil > 0f
                     && Time.realtimeSinceStartup >= streamBusyUntil)
@@ -1004,10 +1034,28 @@ namespace VrLive
                 if (hotkey)
                 {
                     NativeLog("hotkey pressed, streamOn was " + streamOn);
-                    if (streamOn) StreamStop();
-                    else StreamStart();
-                    if (streamStat != null)
-                        streamStat.val = T(streamOn ? "热键：已开始" : "热键：已停止");
+                    // 原生层不在时，热键也要拦。按钮那边有 HealthBlocksStart 挡着，
+                    // 键盘没有 —— 放过去会走完整个开流前半段（切尺寸、算码率、降阴影），
+                    // 最后卡在 8899 的连接上，白折腾一趟，还留下半套状态。
+                    //
+                    // ⚠ 只拦「开」，不拦「停」：停流任何时候都必须能停。
+                    // ⚠ ESC 那段故意不在此列：它是「隐藏其他相机」的开关，
+                    //   手滑关掉以后唯一的恢复手段就是再按一次，堵了就真回不来了。
+                    if (!streamOn && HealthBlocksStart())
+                    {
+                        // 用第二行的 8 秒保留位，不调 HostError —— 那是给真故障用的，
+                        // 手滑按错键不该在右上角刷红字。
+                        hostErrorUntil = Time.unscaledTime + 8f;
+                        if (streamStatLine2 != null)
+                            streamStatLine2.val = "<color=#FF5252>" + T("原生层不可用，热键已忽略") + "</color>";
+                    }
+                    else
+                    {
+                        if (streamOn) StreamStop();
+                        else StreamStart();
+                        if (streamStat != null)
+                            streamStat.val = T(streamOn ? "热键：已开始" : "热键：已停止");
+                    }
                 }
                 if (hideOtherCamsChooser != null && hideOtherCamsChooser.val
                     && Input.GetKeyDown(KeyCode.Escape))
@@ -1084,7 +1132,18 @@ namespace VrLive
                 }
 
                 if (myNeedSetup)
+                {
+                    float tSetup = Time.realtimeSinceStartup;
                     Setup();
+                    if (!firstSetupLogged)
+                    {
+                        firstSetupLogged = true;
+                        DebugLog("[VRLive] 首次 Setup 用时 "
+                            + ((Time.realtimeSinceStartup - tSetup) * 1000f).ToString("F0")
+                            + " ms，距 Init 结束 "
+                            + ((tSetup - tInitEnd) * 1000f).ToString("F0") + " ms");
+                    }
+                }
             }
             catch (Exception e)
             {

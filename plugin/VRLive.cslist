@@ -1,6 +1,7 @@
 src/VRLive.cs
 src/VRLive.UI.cs
 src/VRLive.Loc.cs
+src/VRLive.Health.cs
 src/VRLive.Preview.cs
 src/VRLive.Stereo.cs
 src/VRLive.Stream.cs
