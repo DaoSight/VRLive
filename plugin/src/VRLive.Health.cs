@@ -423,13 +423,16 @@ namespace VrLive
             if (natState == NAT_MISSING)
             {
                 // 一句话说完，不拆行：面板建议行高只够三行，拆成「动作 + 路径」
-                // 两段再叠一个 BepInEx\ 会溢出去。zip 名、两个文件夹、目标目录
-                // 全在一句里，UI 自己折行。
+                // 两段再叠一个 BepInEx\ 会溢出去。zip 名、动作、目标目录全在一句
+                // 里，UI 自己折行。
+                // 说「里面的内容」而不是点名两个文件夹：解压出来是什么样，复制
+                // 过去就是什么样，用户不用先理解 plugins\ / VRLive\ 谁归谁。
+                // README.txt 被顺手拷进 BepInEx\ 也无害，包内那句已经写明不用管它。
                 // 旧版这里让用户去双击 PluginData 里的 bat —— 那条路已经被 Hub
                 // 审核判违规（插件投放可执行文件），现在连 zip 里的 bat 也不要了：
                 // 包内目录直接按 BepInEx 布局排好，解压、复制、重启，三步全是
                 // 用户自己的动作，我们不交付任何可执行脚本。
-                return CLR_WARN + T("解压 VRLive-Native.zip，把 plugins\\ 和 VRLive\\ 复制到 BepInEx\\ 里")
+                return CLR_WARN + T("解压 VRLive-Native.zip，把里面的内容复制到 BepInEx\\ 里")
                     + CLR_END;
             }
 

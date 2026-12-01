@@ -6,7 +6,7 @@
   "scriptReferenceVersionOption": "Exact",
   "description": "VR180 / VR360 stereo video for Virt-a-Mate. The plugin renders the scene with its own cameras, encodes HEVC with NVENC, and either serves a live HLS stream to your headset or writes .h265 files with an AAC audio track.",
   "credits": "Eosin, MacGruber, Élie Michel",
-  "instructions": "Add to a Camera atom: Plugin Manager > Add Plugin > Custom/Scripts/VRLive/VRLive.cslist. The native layer is a separate download - VRLive-Native-v1.4.7.zip on the GitHub release page. Unzip it, then copy its plugins\\ and VRLive\\ folders into BepInEx\\ (not into the VaM root) and restart VaM. The three lines at the top of the panel say what is missing.",
+  "instructions": "Add to a Camera atom: Plugin Manager > Add Plugin > Custom/Scripts/VRLive/VRLive.cslist. The native layer is a separate download - VRLive-Native-v1.4.7.zip on the GitHub release page. Unzip it and copy its contents into BepInEx\\ (not into the VaM root), then restart VaM. The three lines at the top of the panel say what is missing.",
   "promotionalLink": "",
   "programVersion": "1.22.0.13",
   "contentList": [
