@@ -16,18 +16,38 @@ LilyRender360 shader（MIT）。许可见文末。
 
 ## 安装
 
-最省事的方式：把 `Release/v1.4.6.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
+三种装法，选一种：
+
+**一次到位** —— 把 `Release/v1.4.7.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
 包里的路径就是相对根目录排的，两个 DLL、插件本体、转 mp4 的批处理会各自归位，
-不用手动挪任何文件。下面几小节是为什么这么装、装完怎么验。
+不用手动挪任何文件。
 
-### 为什么不能打成 .var 包
+**只要插件，从 Hub 装** —— 把 `DaoSight.VRLive.11.var` 丢进 `AddonPackages`。这个
+`.var` 里只有 C# 那一半，原生层是另一个下载，见下。
 
-VaM 的 `.var` 包只能往 `Custom/` 里放东西。本插件需要加载原生层，原生层必须在
-Unity 建 D3D11 device **之前**就注入进程，所以要走 BepInEx——而 BepInEx 只认根目录的
-`winhttp.dll` 和 `BepInEx/`。`.var` 碰不到这些，只能手动复制原生层文件至相关目录。
+**从源码构建** —— 见文末「构建」。
 
-C# 那一份本身放进 `.var` 是可行的，但原生层必须手动放，两种安装方式并存只会更难交代，
-所以整个插件统一手动安装。
+### 原生层为什么是单独的下载
+
+两条原因，缺一不可：
+
+- VaM 的 `.var` 只能往 `Custom/` 里放东西，而 BepInEx 只认根目录的 `winhttp.dll`
+  和 `BepInEx/`。
+- VaM Hub 明令禁止插件包携带 DLL 或安装脚本。这条是安全规定，不是形式：能塞进包的
+  可执行文件，就能被放到任何地方。
+
+另外原生层必须在 Unity 建 D3D11 device **之前**注入进程，所以只能走 BepInEx，
+不能在运行时加载。
+
+因此它单独打成 `VRLive-Native-v<版本>.zip`。解压到 VaM 根目录，跑里面的 `install.bat`，
+或者手动复制这两个文件：
+
+```
+VRLiveBootstrap.dll  ->  BepInEx\plugins\
+VRLiveNative.dll     ->  BepInEx\VRLive\
+```
+
+面板第二行会告诉你缺的是哪一个。插件只报告，从不写盘。
 
 ### 需要先有 BepInEx
 
@@ -281,10 +301,11 @@ VRRenderer 时代绑的触发器（`TakeSingleScreenshot` 之类）会失效，�
 plugin/      整个目录拷进 <VaM>\Custom\Scripts\VRLive\
 native/      原生层源码，编译产物 = <VaM>\BepInEx\VRLive\VRLiveNative.dll
 bootstrap/   加载器源码，编译产物 = <VaM>\BepInEx\plugins\VRLiveBootstrap.dll
-dist/        上面两个 DLL 的预编译版本，加一份 doorstop_config.ini
+dist/        上面两个 DLL 的预编译版本；VRLive-Native-*.zip 就是用它打的
 docs/        原生层设计笔记（NVENC 零拷贝那段走过的弯路）
 tools/       .h265 / .h264 转 mp4 的批处理，用法见 tools/readme.txt
-Release/     打包好的 v1.4.3.zip，解压到 VaM 根目录即装好（不改任何路径）
+Release/     v1.4.7.zip（解压到 VaM 根目录即装好）、DaoSight.VRLive.11.var（Hub）、
+             VRLive-Native-v1.4.7.zip（只有原生层）
 ```
 
 `plugin/` 是 VaM 直接加载的那一份；`native/` 和 `bootstrap/` 只负责把原生层塞进进程，
@@ -311,8 +332,8 @@ C# 那一层不用编译 —— VaM 加载场景时按 `VRLive.cslist` 现场编
 所以仓库里也没有 `.csproj`：它只是 IDE 补全用的，里面的 `HintPath` 是按 `Custom/Scripts/VRLive`
 这个位置写的相对路径，挪出来就是错的。
 
-`dist/` 里那两份 DLL 是 v1.4.6 的构建产物，旁边的 `install.bat` 负责把它们放进 BepInEx；
-不想装编译器的直接拷：
+`dist/` 里那两份 DLL 是 v1.4.7 的构建产物，不想装编译器的直接拷
+（`make_native_zip.py` 会把它们连同 `install.bat` 打成 `VRLive-Native-v1.4.7.zip`）：
 
 | 文件                    | sha256 前 16 位      |
 | --------------------- | ------------------ |

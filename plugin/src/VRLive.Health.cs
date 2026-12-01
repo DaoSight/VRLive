@@ -39,9 +39,12 @@
 //   注册白名单的方法 RegisterPluginSecureWritePath 在 MVR.FileManagement（禁用），
 //   自己扩不了一条。所以**托管侧写不了 BepInEx**，这不是懒，是沙箱堵死的。
 //
-        //   因此这里不搬，只「导出」：把 dist 里的两份 dll **连同安装脚本**复制到
-        //   Custom/PluginData/VRLive/（白名单内、且不需用户确认），然后提示跑一次 bat。
-        //   脚本替用户记住两个目标路径，拖一次之后所有升级都不再需要动 BepInEx。
+// ⚠ 而且**不许写可执行文件**，哪怕目标目录在白名单内：
+//   2026-12-01 VaM Hub 驳回时说得很直白 ——「插件绕过沙箱、或把可执行指令
+//   塞进 var」属于违规，措辞是 "up to and including a permanent ban"。
+//   所以 v1.4.7 起本文件**对磁盘零写入**：只读日志、只连 8899 做诊断。
+//   装 dll 一律由用户从单独的 VRLive-Native.zip 解压复制，面板只负责说
+//   「缺什么、该放哪」，不替用户搬一个字节。
 using System;
 using System.Net.Sockets;
 using UnityEngine;
@@ -112,30 +115,32 @@ namespace VrLive
 
         // 面板第三行是两行文本：第一行动作，第二行给路径。路径不参与翻译
         // （它就是个磁盘位置，翻成英文反而更难找），所以单独拎出来拼，
-        // 不进 LocEn 表。第三行控件高度 70px，装得下两行。
-        const string BAT_REL = "Custom\\PluginData\\VRLive\\install.bat";
+        // 不进 LocEn 表。第三行控件高度 105px，装得下两到三行。
+        //
+        // ⚠ v1.4.7 起：**插件不再生成安装脚本，也不往磁盘写任何文件。**
+        //
+        // 2026-12-01 VaM Hub 驳回的第一个原因就是旧做法：
+        //   "Insecure installation method. You are not allowed to circumvent
+        //    VaM's sandbox or to include executable instructions inside the VAR."
+        // 旧链路是「var 里带 dll + bat → 插件把内嵌 bat 写到 Custom/PluginData
+        // → 用户双击 → bat 把 dll 搬进 BepInEx」。审核把「包内藏 bat」和
+        // 「插件往磁盘投放可执行文件」当同一件事，后果写到永久封号，所以整条
+        // 链拆干净：var 只含脚本，dll 与安装脚本单独一个 zip，用户自己解压。
+        //
+        // 面板从此只做只读诊断 —— 说清缺什么、该放哪，不替用户搬。这条线不要
+        // 再为了「体验好一点」往回加：任何自动铺文件的行为都是同一个驳回理由。
+        const string DLL_WHERE = "BepInEx\\plugins\\  +  BepInEx\\VRLive\\";
 
         // 探测的连接预算。原生层在跑时 loopback 连接是亚毫秒级的，50 ms 就是
         // 200 倍的余量；没跑时这台机器要 2 秒才回 ECONNREFUSED，所以到点必须
         // 主动放弃 —— 用户实测 150 ms 仍能感觉到「点开 UI 顿一下」，降到 50。
         const int HEALTH_CONNECT_MS = 50;
 
-        // 安装脚本内嵌在源码里（见本文件末尾 INSTALL_BAT），**不读 dist/**。
-        //
-        // 曾经的做法是从 Custom/Scripts/VRLive/dist/ 读两份 dll + 一个 bat，
-        // 再写到 PluginData 让用户双击。那套只在**解压版**成立：var 部署时
-        // 包内文件只存在于 MVR.FileManagement 的虚拟索引（pathToVarFileEntry），
-        // 而 MVR.FileManagementSecure.FileManagerSecure 只认磁盘路径 + 写白名单，
-        // 对包内路径一律回「不存在」—— 2026-11-30 三份环境实测：
-        // 解压版导出成功、1.20.77.3 与 1.22 两份纯 var 环境都一个字节写不出。
-        //
-        // 分工改成：C# 只写这一个文本文件（写 PluginData 是通的），
-        // 取 dll 的活交给 bat —— 它有完整文件权限，能把 .var 当 zip 直接解开。
-        // 于是「缺 dll」永远有一条走得通的路，不再是死胡同。
-
-        // 导出落地处。Custom/PluginData 是插件白名单里唯一「写了不弹确认」的目录，
-        // 用 Custom/VRLive 每次都会弹框问用户，太吵。
-        const string EXPORT_DIR = "/Custom/PluginData/VRLive";
+        // 顺带一条别再试的老路：**从 var 里读 dll 自行复制是死路**。var 内文件
+        // 对插件完全不可见 —— pathToVarFileEntry 属于被禁的 MVR.FileManagement，
+        // FileManagerSecure 只认磁盘 + 写白名单，包内路径 FileExists 恒 false、
+        // ReadAllBytes 抛「找不到文件」。2026-11-30 三环境实测：解压版全绿，
+        // 两份纯 var 环境一个字节都读不出。所以「装 dll」只能是用户的动作。
 
         // 面板三行：BepInEx / Native DLL / Suggestion。
         JSONStorableString bepInfo;
@@ -148,9 +153,7 @@ namespace VrLive
         float healthNextAt;
         bool healthProbed;       // 至少出过一次结果；没结果前不锁按钮
         bool portTaken;          // 8899 被别的程序占着（不是我们的 native）
-        bool exportTried;        // 导出只做一次，别每轮探测都重来
-        bool exportFailed;       // 写 install.bat 失败 → 只能提示用户手动复制 dll
-        string exportNote = "";  // 导出过程（成功是目标路径，失败是原因），进 DebugLog
+        string diagNote = "";    // 诊断过程（preloader / native 日志读到了什么），进 DebugLog
 
         // preloader 崩溃检查只做一次：它要列一次根目录（约 40 个文件），
         // 每轮探测都列就是白白多两次目录扫描。
@@ -274,7 +277,7 @@ namespace VrLive
             // 带上耗时：出现「加载卡一下」时，这句能直接指出是不是探测干的。
             DebugLog("VRLive: 原生层检测 #" + healthProbes + " -> " + HealthName()
                 + " (" + probeMs.ToString("F0") + " ms)"
-                + (exportNote.Length > 0 ? "  [" + exportNote + "]" : ""));
+                + (diagNote.Length > 0 ? "  [" + diagNote + "]" : ""));
 
             // 通了就不用再探；没通就把 6 次机会用完好让用户早点看到红字。
             if (natState == NAT_OK) healthProbes = HEALTH_MAX_PROBES;
@@ -391,23 +394,19 @@ namespace VrLive
             // 也没用，插件根本进不来。唯一出路是换一套跟这台 VaM 的 Mono 对得上的
             // BepInEx（2026-11-30 那台是 5.1 + doorstop 3.0.1，Cecil 0.9.6 顶掉
             // 0.10.4，每次启动都 MissingMethodException）。
-            // 这一档不再提 .bat：装好之后重新加载插件，会自己落到「文件缺失」那档
-            // 再提示跑 bat，不必在一条红字里塞两件事。
+            // 这一档只说换 BepInEx：装好之后重新加载插件，会自己落到「文件缺失」
+            // 那档再提示复制 dll，不必在一条红字里塞两件事。
             if (bepState == BEP_CRASHED)
                 return CLR_BAD + T("重装 BepInEx 5.4.23.6") + CLR_END;
 
             // BepInEx 没好时，按「dll 现在是什么状态」分两种说法。
-            // dll 已经就位时说「跑 bat」是废话；反过来只说「装 BepInEx」，
+            // dll 已经就位时再说「复制 dll」是废话；反过来只说「装 BepInEx」，
             // 用户装完重启才发现还要拷 dll，就是白重启一次。
             if (bepState == BEP_MISSING || bepState == BEP_BAD)
             {
                 if (natState == NAT_MISSING)
-                {
-                    // 写不进 PluginData 时没有 bat 可跑，只能让用户手动搬。
-                    if (exportFailed)
-                        return CLR_BAD + T("安装 BepInEx，然后手动复制 dll") + CLR_END;
-                    return CLR_BAD + T("安装 BepInEx，并运行下方的 .bat") + "\n" + BAT_REL + CLR_END;
-                }
+                    return CLR_BAD + T("安装 BepInEx；dll 从 VRLive-Native.zip 复制到：")
+                        + "\n" + DLL_WHERE + CLR_END;
                 return CLR_BAD + T("安装 BepInEx，然后重启 VaM") + CLR_END;
             }
 
@@ -423,20 +422,15 @@ namespace VrLive
             // 剩下的是 BEP_PRESENT：BepInEx 看着没毛病，但这次没验到原生。
             if (natState == NAT_MISSING)
             {
-                // 写 bat 失败只有一种情况：Custom/PluginData 本身写不进去
-                // （目录只读、杀软拦截、整盘权限异常）。这时确实没有可跑的
-                // 东西，才直说「手动复制」。别写成「重装插件」—— 重装一百次
-                // 也是同一个结果，那是条死胡同。
-                if (exportFailed)
-                    return CLR_BAD + T("无法写入 PluginData，请手动复制 dll") + CLR_END;
-                // 两行：第一行说做什么（这行短，不会折），第二行给路径。
-                // 早期只写「运行下方的 .bat」，面板下面根本没东西，用户找不到；
-                // 后来把路径塞进同一行，又变成「Run」单独占一行。分开写两头都顾上。
-                return CLR_WARN + T("运行下方的 .bat，然后重启 VaM") + "\n" + BAT_REL + CLR_END;
+                // 两行：第一行说做什么，第二行给两个目标目录。
+                // 旧版这里让用户去双击 PluginData 里的 bat —— 那条路已经被 Hub
+                // 审核判违规（插件投放可执行文件），现在只能让用户自己复制。
+                return CLR_WARN + T("dll 从 VRLive-Native.zip 复制到：")
+                    + "\n" + DLL_WHERE + CLR_END;
             }
 
             // 文件都在、preloader 也没崩，端口就是不通 —— 只能先重启试。
-            // 第二步给「重装 BepInEx」而不是「重跑 .bat」：dll 已经在位，
+            // 第二步给「重装 BepInEx」而不是「重拷 dll」：dll 已经在位，
             // 再拷一遍同样的字节没有意义。
             return CLR_WARN + T("重启 VaM。若重启后依旧如此，请重新安装 BepInEx 5.4.23.6") + CLR_END;
         }
@@ -499,13 +493,6 @@ namespace VrLive
             }
 
             natState = NAT_MISSING;
-
-            // 写 bat 只做一次。BepInEx 没装也照样写 —— bat 会把 BepInEx 的目录
-            // 直接建出来（mkdir），用户之后装 BepInEx 时解压覆盖不会删掉先放进去
-            // 的 dll，装完直接启动就能用，不必回头再跑一遍。
-            if (exportTried) return;
-            exportTried = true;
-            exportFailed = !WriteInstaller(root);
         }
 
         // preloader 崩没崩，只信它自己写的日志。
@@ -532,7 +519,7 @@ namespace VrLive
             {
                 // 1.20.77.3 上 GetFiles 的实参要求没有文档（1.22 反编译都没法做，
                 // 反射只能看签名），所以两种写法都试，谁出结果用谁，并且把
-                // 「哪种好用 / 返回几条 / 报什么错」全部记进 exportNote —— 排查
+                // 「哪种好用 / 返回几条 / 报什么错」全部记进 diagNote —— 排查
                 // 时直接看日志，不要再靠猜。
                 string[] logs = ListPreloaderLogs(root);
                 if (logs == null || logs.Length == 0)
@@ -746,33 +733,19 @@ namespace VrLive
             return true;
         }
 
-        // 只写一个文件：内嵌的 install.bat。dll 既不在这里读、也不在这里写。
+        // v1.4.7：WriteInstaller() 已删除。
         //
-        // 为什么每次都重写：它就 3 KB，纯文本覆盖没有副作用，却能保证用户手里
-        // 那份脚本永远跟当前插件版本一致（以后 bat 里的匹配规则要是变了，
-        // 老用户不会拿到一个过期的副本）。
-        bool WriteInstaller(string root)
-        {
-            try
-            {
-                string dir = root + EXPORT_DIR;
-                // PluginData 在插件写白名单里（不需要用户确认），不存在会递归建。
-                FileManagerSecure.CreateDirectory(dir);
-                string dst = dir + "/install.bat";
-                FileManagerSecure.WriteAllText(dst, INSTALL_BAT);
-                Note("wrote " + dst);
-                return true;
-            }
-            catch (Exception e)
-            {
-                Note("write: " + e.Message);
-                return false;
-            }
-        }
+        // 它原来是「插件把内嵌的 install.bat 写进 Custom/PluginData，让用户双击」。
+        // 技术上完全可行（PluginData 在写白名单里），但 VaM Hub 2026-12-01 明确定为
+        // 违规：插件向磁盘投放可执行文件 = 绕过沙箱。整条链拆掉，插件现在对磁盘
+        // **零写入**，只读日志、只连端口。
+        //
+        // 别用「写到别的白名单目录」「改成 .cmd」「拆成几段文本让用户自己拼」
+        // 之类的变体回来，审核的措辞是 "up to and including a permanent ban"。
 
         void Note(string s)
         {
-            exportNote = exportNote.Length == 0 ? s : exportNote + " | " + s;
+            diagNote = diagNote.Length == 0 ? s : diagNote + " | " + s;
         }
 
         // exists 判断包一层。注意 FileExists 撞到「存在但不在读白名单」的路径时
@@ -852,119 +825,5 @@ namespace VrLive
             return System.Text.Encoding.UTF8.GetString(buf, 0, n).TrimEnd('\r');
         }
 
-        // ================= install.bat（内嵌） =================
-        // 单一真相源是 dist/install.bat。改完那份，跑一遍
-        //     python tools/gen_install_bat.py
-        // 重新生成本段，**不要手改这里** —— 两边不一致时，解压版用户跑的是
-        // dist 里那份、var 版用户跑的是这里这份，出的错会完全无法复现。
-        //
-        // 存成字符串数组而不是一个字面量：bat 有近百行，写成一个大字符串既
-        // 没法读，也看不出漏没漏行。
-        // <BAT-BEGIN>
-        static readonly string[] INSTALL_BAT_LINES = new string[] {
-            "@echo off",
-            "setlocal",
-            "REM ---------------------------------------------------------------------------",
-            "REM  VRLive install helper.",
-            "REM",
-            "REM  Puts the two native DLLs where BepInEx looks for them:",
-            "REM      VRLiveBootstrap.dll  ->  BepInEx\\plugins\\",
-            "REM      VRLiveNative.dll     ->  BepInEx\\VRLive\\",
-            "REM",
-            "REM  Both target folders are created if missing, so this also works before",
-            "REM  BepInEx itself is installed - the DLLs just sit there until it is.",
-            "REM  Run it once, then restart VaM.",
-            "REM",
-            "REM  Source of the DLLs, in this order:",
-            "REM    1. Custom\\Scripts\\VRLive\\dist\\          (zip or manual install)",
-            "REM    2. AddonPackages\\DaoSight.VRLive.*.var  (Hub / Package Manager install)",
-            "REM ---------------------------------------------------------------------------",
-            "",
-            "set \"HERE=%~dp0\"",
-            "for %%I in (\"%HERE%..\\..\\..\") do set \"ROOT=%%~fI\"",
-            "",
-            "if not exist \"%ROOT%\\Custom\" goto :noroot",
-            "",
-            "set \"SRC=%ROOT%\\Custom\\Scripts\\VRLive\\dist\"",
-            "if exist \"%SRC%\\VRLiveNative.dll\" goto :have",
-            "",
-            "REM ---------- dist is not on disk: the plugin lives inside a .var ----------",
-            "echo [VRLive] dist\\ not on disk, reading the DLLs out of the package...",
-            "set \"VAR=\"",
-            "for %%F in (\"%ROOT%\\AddonPackages\\DaoSight.VRLive.*.var\") do set \"VAR=%%~fF\"",
-            "if \"%VAR%\"==\"\" goto :novar",
-            "REM without a match, for hands back the literal pattern with the *, so re-check",
-            "if not exist \"%VAR%\" goto :novar",
-            "echo [VRLive] package: %VAR%",
-            "",
-            "set \"TMP=%TEMP%\\vrlive_pkg\"",
-            "if exist \"%TMP%\" rd /s /q \"%TMP%\"",
-            "mkdir \"%TMP%\" 2>nul",
-            "",
-            "REM tar ships with Windows 10 1803+ and reads .var fine (it is a zip)",
-            "tar -xf \"%VAR%\" -C \"%TMP%\" >nul 2>&1",
-            "if exist \"%TMP%\\Custom\\Scripts\\VRLive\\dist\\VRLiveNative.dll\" goto :unpacked",
-            "",
-            "REM older systems: hand it to PowerShell instead",
-            "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '%VAR%' -DestinationPath '%TMP%' -Force\" >nul 2>&1",
-            "if not exist \"%TMP%\\Custom\\Scripts\\VRLive\\dist\\VRLiveNative.dll\" goto :badpkg",
-            "",
-            ":unpacked",
-            "set \"SRC=%TMP%\\Custom\\Scripts\\VRLive\\dist\"",
-            "",
-            ":have",
-            "mkdir \"%ROOT%\\BepInEx\\plugins\" 2>nul",
-            "mkdir \"%ROOT%\\BepInEx\\VRLive\" 2>nul",
-            "",
-            "copy /y \"%SRC%\\VRLiveBootstrap.dll\" \"%ROOT%\\BepInEx\\plugins\\\" >nul",
-            "if errorlevel 1 goto :locked",
-            "copy /y \"%SRC%\\VRLiveNative.dll\" \"%ROOT%\\BepInEx\\VRLive\\\" >nul",
-            "if errorlevel 1 goto :locked",
-            "",
-            "echo.",
-            "echo    VRLiveBootstrap.dll  ->  BepInEx\\plugins\\",
-            "echo    VRLiveNative.dll     ->  BepInEx\\VRLive\\",
-            "echo.",
-            "echo Done. Restart VaM.",
-            "",
-            "if exist \"%ROOT%\\BepInEx\\core\\BepInEx.Preloader.dll\" goto :end",
-            "echo.",
-            "echo NOTE: BepInEx itself is not installed yet. The DLLs above are already in",
-            "echo       place and will be used as soon as you install BepInEx.",
-            "goto :end",
-            "",
-            ":novar",
-            "echo.",
-            "echo [VRLive] Neither AddonPackages\\DaoSight.VRLive.*.var nor dist\\ was found.",
-            "echo          Reinstall the plugin first.",
-            "goto :end",
-            "",
-            ":badpkg",
-            "echo.",
-            "echo [VRLive] Could not unpack the .var (tar and PowerShell both failed).",
-            "echo          Unzip DaoSight.VRLive.*.var by hand and copy dist\\VRLive*.dll",
-            "echo          into BepInEx yourself.",
-            "goto :end",
-            "",
-            ":locked",
-            "echo.",
-            "echo [VRLive] Copy failed - the target DLL is probably in use.",
-            "echo          Close VaM completely and run this again.",
-            "goto :end",
-            "",
-            ":noroot",
-            "echo.",
-            "echo [VRLive] Unexpected layout: \"%ROOT%\" has no Custom folder.",
-            "echo          Put this file back into Custom\\PluginData\\VRLive and run it.",
-            "goto :end",
-            "",
-            ":end",
-            "echo.",
-            "pause",
-        };
-        // <BAT-END>
-
-        static readonly string INSTALL_BAT =
-            string.Join("\r\n", INSTALL_BAT_LINES) + "\r\n";
     }
 }

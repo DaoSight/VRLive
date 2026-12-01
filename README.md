@@ -18,21 +18,39 @@ Eosin's original code is still in the plugin, together with **MacGruber**'s Esse
 
 ## Installation
 
-The easy way: extract `Release/v1.4.6.zip` into the VaM root folder (the one containing
+Three ways in. Pick one:
+
+**All at once** — extract `Release/v1.4.7.zip` into the VaM root folder (the one containing
 `VaM.exe`). Paths inside the archive are relative to the root, so the two DLLs, the plugin
-and the mp4 conversion batch file all land in place — nothing to move by hand. The sections
-below cover why it has to be installed this way and how to verify it worked.
+and the mp4 conversion batch file all land in place — nothing to move by hand.
 
-### Why it can't be a .var package
+**Plugin only, from the Hub** — drop `DaoSight.VRLive.11.var` into `AddonPackages`. The
+`.var` carries the C# half and nothing else; the native layer is a second download, below.
 
-A VaM `.var` can only put files under `Custom/`. This plugin needs a native layer, and the
-native layer has to be injected into the process **before** Unity creates the D3D11 device,
-which means going through BepInEx — and BepInEx only reads `winhttp.dll` and `BepInEx/` in
-the root folder. A `.var` can't reach those, so the native files have to be copied by hand.
+**From source** — see *Building* at the bottom.
 
-The C# half alone would fit in a `.var`, but with the native half installed manually, having
-two install paths would be harder to document rather than easier. So the whole plugin is
-installed manually.
+### The native layer is a separate download
+
+Two reasons it cannot ride along inside the `.var`:
+
+- A VaM `.var` can only put files under `Custom/`, and BepInEx only reads `winhttp.dll`
+  and `BepInEx/` in the root folder.
+- VaM Hub forbids plugin packages from carrying DLLs or installation scripts. That rule is
+  about safety, not ceremony: a package that ships an executable can drop it anywhere.
+
+The native layer is also injected **before** Unity creates the D3D11 device, so it has to
+go through BepInEx rather than being loaded at runtime.
+
+So it ships as `VRLive-Native-v<version>.zip`. Unzip it into the VaM root and run the
+`install.bat` inside, or copy the two files by hand:
+
+```
+VRLiveBootstrap.dll  ->  BepInEx\plugins\
+VRLiveNative.dll     ->  BepInEx\VRLive\
+```
+
+The panel's second line tells you which one is missing. It only reports — the plugin never
+writes to disk.
 
 ### BepInEx first
 
@@ -335,10 +353,11 @@ the VRRenderer era (`TakeSingleScreenshot` and friends) stop working and have to
 plugin/      whole folder goes to <VaM>\Custom\Scripts\VRLive\
 native/      native layer source; build output = <VaM>\BepInEx\VRLive\VRLiveNative.dll
 bootstrap/   loader source; build output = <VaM>\BepInEx\plugins\VRLiveBootstrap.dll
-dist/        prebuilt versions of both DLLs, plus a doorstop_config.ini
+dist/        prebuilt versions of both DLLs; source of VRLive-Native-*.zip
 docs/        native layer design notes (the NVENC zero-copy detour)
 tools/       batch files to convert .h265 / .h264 to mp4; see tools/readme.txt
-Release/     v1.4.3.zip, extract into the VaM root and it's installed (no path edits)
+Release/     v1.4.7.zip (extract into the VaM root), DaoSight.VRLive.11.var (Hub),
+             VRLive-Native-v1.4.7.zip (native layer only)
 ```
 
 `plugin/` is the copy VaM loads; `native/` and `bootstrap/` only exist to get the native layer
@@ -369,9 +388,9 @@ scene loads, so edit, save, reload the scene. That's also why there's no `.cspro
 it only exists for IDE completion, and its `HintPath` is a relative path written for the
 `Custom/Scripts/VRLive` location. Move it elsewhere and it's wrong.
 
-The DLLs in `dist/` are the v1.4.6 build artifacts (`install.bat` next to them
-copies both into BepInEx for you), for anyone who'd rather not install a
-compiler:
+The DLLs in `dist/` are the v1.4.7 build artifacts, packaged for anyone who'd
+rather not install a compiler (`make_native_zip.py` wraps them with `install.bat`
+into `VRLive-Native-v1.4.7.zip`):
 
 | File                  | first 16 hex of sha256 |
 | --------------------- | ---------------------- |

@@ -54,21 +54,38 @@ Frame-time breakdown on a heavy scene (95.9 fps): total 10.48 ms — render 1.11
 
 ### Install
 
-1. Drop `DaoSight.VRLive.10.var` into `AddonPackages` (or install from the Hub).
-2. In VaM: select the Camera atom → **Plugin Manager → Add Plugin → Custom/Scripts/VRLive/VRLive.cslist**.
-3. The panel's first two lines are the status; the third line is what to do about it.
+**Two downloads, on purpose.** This `.var` contains the plugin scripts and nothing else. VaM
+does not allow a package to carry DLLs or installers, so the native encoder travels as a
+separate ZIP. Neither half is optional — the plugin will tell you from inside VaM which one
+is missing.
 
-   `BepInEx:` → **OK** / Installed / Broken / Missing
+**1 — the plugin (this package).** Drop `DaoSight.VRLive.11.var` into `AddonPackages`, or
+install it from the Hub. Then in VaM: select the Camera atom → **Plugin Manager → Add Plugin
+→ Custom/Scripts/VRLive/VRLive.cslist**.
 
-   `Native DLL:` → **OK** / Loaded / Files present / Files missing
+**2 — the native layer.** Download `VRLive-Native-v1.4.7.zip` from the GitHub release page
+(https://github.com/DaoSight/VRLive/releases), unzip it into your VaM folder — the one with
+`VaM.exe` — and run the `install.bat` inside. To do it by hand instead:
 
-   third line → one sentence: the next thing to do
+    VRLiveBootstrap.dll  ->  BepInEx\plugins\
+    VRLiveNative.dll     ->  BepInEx\VRLive\
 
-Green only appears when the native layer is **verified running** — it answered on port 8899 this session, or its own log says it started. `Installed` and `Files present` are amber on purpose: the bits are on disk, nothing has confirmed they run yet.
+Create those folders if they do not exist. BepInEx **5.4.23.6** (x64, Unity Mono build) with
+UnityDoorstop 4.6 is required; the DLLs sit there harmlessly until it is installed.
 
-If the third line points at `install.bat`, run `Custom\PluginData\VRLive\install.bat` once and restart VaM. The plugin writes that file itself; it copies both DLLs out of `dist\`, or — for a `.var` install — unpacks `AddonPackages\DaoSight.VRLive.*.var` and takes them from there. It creates the BepInEx folders if they are missing, so it also works before BepInEx is installed.
+**3 — check the panel.** The first two lines are status, the third is what to do next:
 
-No .var can install the native layer for you — that is a VaM limitation, not a packaging choice. VaM sandboxes plugin file writes to `Saves` and `Custom`, so the plugin cannot copy into `BepInEx` itself; the script is the one-time step.
+    BepInEx:     OK  |  Installed  |  Broken  |  Missing
+    Native DLL:  OK  |  Loaded     |  Files present  |  Files missing
+                 <one sentence: the next thing to do>
+
+Green only appears when the native layer is **verified running** — it answered on port 8899
+this session, or its own log says it started. `Installed` and `Files present` are amber on
+purpose: the bits are on disk, nothing has confirmed they run yet.
+
+The panel is read-only. It reads your VaM logs, connects to 127.0.0.1:8899, and writes
+nothing anywhere — no scripts, no config, no DLLs. Installing the native layer is a manual
+step by design, in this plugin and in every other VaM plugin that needs one.
 
 ### Using it
 

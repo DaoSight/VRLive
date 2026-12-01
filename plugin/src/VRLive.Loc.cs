@@ -233,11 +233,10 @@ namespace VrLive
             { "原生层启动失败，请重启 VaM",            "Native layer failed to start - restart VaM" },
             { "无法定位 VaM 目录",                    "Can't locate the VaM folder" },
             { "8899 被占用，关掉那个程序",            "8899 is in use - close that app" },
-            { "安装 BepInEx，并运行下方的 .bat",       "Install BepInEx, then run the .bat below" },
             { "安装 BepInEx，然后重启 VaM",            "Install BepInEx, then restart VaM" },
-            { "安装 BepInEx，然后手动复制 dll",        "Install BepInEx, then copy the DLLs by hand" },
-            { "运行下方的 .bat，然后重启 VaM",         "Run the .bat below, then restart VaM" },
-            { "无法写入 PluginData，请手动复制 dll",   "Cannot write to PluginData, copy the DLLs by hand" },
+            { "安装 BepInEx；dll 从 VRLive-Native.zip 复制到：",
+              "Install BepInEx; copy the 2 DLLs from VRLive-Native.zip to:" },
+            { "dll 从 VRLive-Native.zip 复制到：",     "Copy the 2 DLLs from VRLive-Native.zip to:" },
             { "重启 VaM。若重启后依旧如此，请重新安装 BepInEx 5.4.23.6",
               "Restart VaM. If it still fails, reinstall BepInEx 5.4.23.6" }
         };
