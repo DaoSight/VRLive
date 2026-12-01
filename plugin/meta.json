@@ -1,19 +1,22 @@
 {
-  "licenseType": "CC BY-SA",
-  "creatorName": "DaoSight",
-  "packageName": "VRLive",
-  "standardReferenceVersionOption": "Latest",
-  "scriptReferenceVersionOption": "Exact",
-  "description": "VR180 / VR360 stereo video for Virt-a-Mate. The plugin renders the scene with its own cameras, encodes HEVC with NVENC, and either serves a live HLS stream to your headset or writes .h265 files with an AAC audio track.",
-  "credits": "Eosin, MacGruber, Élie Michel",
-  "instructions": "Add to a Camera atom: Plugin Manager > Add Plugin > Custom/Scripts/VRLive/VRLive.cslist. The native layer is a separate download - VRLive-Native-v1.4.7.zip on the GitHub release page. Unzip it and copy its contents into BepInEx\\ (not into the VaM root), then restart VaM. The three lines at the top of the panel say what is missing.",
-  "promotionalLink": "",
-  "programVersion": "1.22.0.13",
-  "contentList": [
-    "Custom/Scripts/VRLive"
-  ],
-  "dependencies": {},
-  "customOptions": {},
-  "hadReferenceIssues": "false",
-  "referenceIssues": []
+   "licenseType" : "CC BY-SA",
+   "creatorName" : "DaoSight",
+   "packageName" : "VRLive",
+   "standardReferenceVersionOption" : "Latest",
+   "scriptReferenceVersionOption" : "Exact",
+   "description" : "VR180 / VR360 stereo video for Virt-a-Mate. The plugin renders the scene with its own cameras, encodes HEVC with NVENC, and either serves a live HLS stream to your headset or writes .h265 files with an AAC audio track.",
+   "credits" : "Eosin, MacGruber, Élie Michel",
+   "instructions" : "Add to a Camera atom: Plugin Manager > Add Plugin > Custom/Scripts/VRLive/VRLive.cslist. The native encoder is a separate download: unzip VRLive-Native.zip and copy its contents into the BepInEx folder, not the VaM root. Restart VaM afterwards. The three lines at the top of the panel say what is missing.",
+   "promotionalLink" : "",
+   "programVersion" : "1.22.0.13",
+   "contentList" : [
+      "Custom/Scripts/VRLive"
+   ],
+   "dependencies" : {
+   },
+   "customOptions" : {
+   },
+   "hadReferenceIssues" : "false",
+   "referenceIssues" : [
+   ]
 }

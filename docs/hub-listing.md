@@ -1,6 +1,6 @@
 # Hub listing copy (English)
 
-Paste-ready text for the Virt-a-Mate Hub item. Sections map to the Hub form:
+Paste-ready text for the Virt-a-Mate Hub item. Sections map to the Hub form:  
 **Title** / **Tagline** / **Description** / **Tags**.
 
 ---
@@ -20,6 +20,11 @@ Renders your scene from its own stereo cameras, encodes with NVENC, and either s
 It captures your scene — the one running in VaM on the desktop — as a live VR video stream and hands it to the headset over m3u8 (a small HTTP server on port 8898).
 
 Built on Eosin's VRRenderer, with the rendering job moved entirely onto the GPU. That is what lets 1 cam/eye mode hold a frame rate no CPU-bound path could reach. The trade-off is a native DLL that has to be loaded through BepInEx. The health check at the top of the panel tells you whether BepInEx and that DLL are actually working, and on first load it walks you through the one-time manual install.
+
+BepInEx and VR Live Native DLL pack could be downloaded from github.
+
+- BepInEx: <https://github.com/BepInEx/BepInEx/releases/> 
+- VR Live Native DLL: <https://github.com/DaoSight/VRLive/releases>
 
 It adds its own camera rig (VR180 / VR360, one to five cameras per eye), renders the scene at the angular resolution you ask for, and hands the frames to NVENC (HEVC) on your GPU. From there you pick one of two paths:
 
@@ -54,28 +59,28 @@ Frame-time breakdown on a heavy scene (95.9 fps): total 10.48 ms — render 1.11
 
 ### Install
 
-**Two downloads, on purpose.** This `.var` contains the plugin scripts and nothing else. VaM
-does not allow a package to carry DLLs or installers, so the native encoder travels as a
-separate ZIP that is not part of this package. Neither half is optional — the plugin will
+**Two downloads, on purpose.** This `.var` contains the plugin scripts and nothing else. VaM  
+does not allow a package to carry DLLs or installers, so the native encoder travels as a  
+separate ZIP that is not part of this package. Neither half is optional — the plugin will  
 tell you from inside VaM which one is missing.
 
-Nothing inside the `.var` runs, installs, or writes anything: unpack it with any archiver and
-check for yourself. There are no DLLs, no `.exe`, no scripts outside VaM's own `Custom`
+Nothing inside the `.var` runs, installs, or writes anything: unpack it with any archiver and  
+check for yourself. There are no DLLs, no `.exe`, no scripts outside VaM's own `Custom`  
 folders, and the plugin never writes to disk.
 
-**1 — the plugin (this package).** Drop `DaoSight.VRLive.11.var` into `AddonPackages`, or
-install it from the Hub. Then in VaM: select the Camera atom → **Plugin Manager → Add Plugin
+**1 — the plugin (this package).** Drop `DaoSight.VRLive.11.var` into `AddonPackages`, or  
+install it from the Hub. Then in VaM: select the Camera atom → **Plugin Manager → Add Plugin  
 → Custom/Scripts/VRLive/VRLive.cslist**.
 
-**2 — the native layer.** Download `VRLive-Native-v1.4.7.zip` from the GitHub release page
-(https://github.com/DaoSight/VRLive/releases). The ZIP is laid out relative to your **BepInEx**
+**2 — the native layer.** Download `VRLive-Native-v1.4.7.zip` from the GitHub release page  
+(<https://github.com/DaoSight/VRLive/releases>). The ZIP is laid out relative to your **BepInEx**  
 folder, not to the VaM root, so unzipping it leaves exactly two folders to move:
 
 - `plugins\` → merge into `BepInEx\plugins\` (that one already exists)
 - `VRLive\` → becomes `BepInEx\VRLive\` (create it)
 
-Copy both into `BepInEx\` and nothing at all lands in the VaM root. There is no installer to
-run — moving two folders is the whole job. BepInEx **5.4.23.6** (x64, Unity Mono build) with
+Copy both into `BepInEx\` and nothing at all lands in the VaM root. There is no installer to  
+run — moving two folders is the whole job. BepInEx **5.4.23.6** (x64, Unity Mono build) with  
 UnityDoorstop 4.6 is required; the DLLs sit there harmlessly until it is installed.
 
 **3 — check the panel.** The first two lines are status, the third is what to do next.
@@ -84,12 +89,12 @@ UnityDoorstop 4.6 is required; the DLLs sit there harmlessly until it is install
 - **Native DLL** — `OK`, `Loaded`, `Files present` or `Files missing`
 - **Suggestion** — one sentence: the thing to do next
 
-Green only appears when the native layer is **verified running** — it answered on port 8899
-this session, or its own log says it started. `Installed` and `Files present` are amber on
+Green only appears when the native layer is **verified running** — it answered on port 8899  
+this session, or its own log says it started. `Installed` and `Files present` are amber on  
 purpose: the bits are on disk, nothing has confirmed they run yet.
 
-The panel is read-only. It reads your VaM logs, connects to 127.0.0.1:8899, and writes
-nothing anywhere — no scripts, no config, no DLLs. Installing the native layer is a manual
+The panel is read-only. It reads your VaM logs, connects to 127.0.0.1:8899, and writes  
+nothing anywhere — no scripts, no config, no DLLs. Installing the native layer is a manual  
 step by design, in this plugin and in every other VaM plugin that needs one.
 
 ### Using it
@@ -110,7 +115,7 @@ step by design, in this plugin and in every other VaM plugin that needs one.
 
 CC BY-SA. Special thanks to **Eosin** for his fantastic work on VRRenderer — the stereo camera rig, the equirectangular and segmented-sphere materials, and the projection maths this plugin stands on. MacGruber's utilities and Élie Michel's articles did the rest. Full license text ships in `Custom/Scripts/VRLive/LICENSE.txt`.
 
-Source, since some of you will want to look before loading a DLL: all source code, including the native DLL, is at https://github.com/DaoSight/VRLive. Feel free to use it as reference.
+Source, since some of you will want to look before loading a DLL: all source code, including the native DLL, is at <https://github.com/DaoSight/VRLive>. Feel free to use it as reference.
 
 Bug reports with a log excerpt are welcome as issues there — Hub comments are bad at attaching files.
 
