@@ -56,28 +56,33 @@ Frame-time breakdown on a heavy scene (95.9 fps): total 10.48 ms — render 1.11
 
 **Two downloads, on purpose.** This `.var` contains the plugin scripts and nothing else. VaM
 does not allow a package to carry DLLs or installers, so the native encoder travels as a
-separate ZIP. Neither half is optional — the plugin will tell you from inside VaM which one
-is missing.
+separate ZIP that is not part of this package. Neither half is optional — the plugin will
+tell you from inside VaM which one is missing.
+
+Nothing inside the `.var` runs, installs, or writes anything: unpack it with any archiver and
+check for yourself. There are no DLLs, no `.exe`, no scripts outside VaM's own `Custom`
+folders, and the plugin never writes to disk.
 
 **1 — the plugin (this package).** Drop `DaoSight.VRLive.11.var` into `AddonPackages`, or
 install it from the Hub. Then in VaM: select the Camera atom → **Plugin Manager → Add Plugin
 → Custom/Scripts/VRLive/VRLive.cslist**.
 
 **2 — the native layer.** Download `VRLive-Native-v1.4.7.zip` from the GitHub release page
-(https://github.com/DaoSight/VRLive/releases), unzip it into your VaM folder — the one with
-`VaM.exe` — and run the `install.bat` inside. To do it by hand instead:
+(https://github.com/DaoSight/VRLive/releases). The ZIP is laid out relative to your **BepInEx**
+folder, not to the VaM root, so unzipping it leaves exactly two folders to move:
 
-    VRLiveBootstrap.dll  ->  BepInEx\plugins\
-    VRLiveNative.dll     ->  BepInEx\VRLive\
+- `plugins\` → merge into `BepInEx\plugins\` (that one already exists)
+- `VRLive\` → becomes `BepInEx\VRLive\` (create it)
 
-Create those folders if they do not exist. BepInEx **5.4.23.6** (x64, Unity Mono build) with
+Copy both into `BepInEx\` and nothing at all lands in the VaM root. There is no installer to
+run — moving two folders is the whole job. BepInEx **5.4.23.6** (x64, Unity Mono build) with
 UnityDoorstop 4.6 is required; the DLLs sit there harmlessly until it is installed.
 
-**3 — check the panel.** The first two lines are status, the third is what to do next:
+**3 — check the panel.** The first two lines are status, the third is what to do next.
 
-    BepInEx:     OK  |  Installed  |  Broken  |  Missing
-    Native DLL:  OK  |  Loaded     |  Files present  |  Files missing
-                 <one sentence: the next thing to do>
+- **BepInEx** — `OK`, `Installed`, `Broken` or `Missing`
+- **Native DLL** — `OK`, `Loaded`, `Files present` or `Files missing`
+- **Suggestion** — one sentence: the thing to do next
 
 Green only appears when the native layer is **verified running** — it answered on port 8899
 this session, or its own log says it started. `Installed` and `Files present` are amber on

@@ -234,9 +234,10 @@ namespace VrLive
             { "无法定位 VaM 目录",                    "Can't locate the VaM folder" },
             { "8899 被占用，关掉那个程序",            "8899 is in use - close that app" },
             { "安装 BepInEx，然后重启 VaM",            "Install BepInEx, then restart VaM" },
-            { "安装 BepInEx；dll 从 VRLive-Native.zip 复制到：",
-              "Install BepInEx; copy the 2 DLLs from VRLive-Native.zip to:" },
-            { "dll 从 VRLive-Native.zip 复制到：",     "Copy the 2 DLLs from VRLive-Native.zip to:" },
+            { "安装 BepInEx；解压 VRLive-Native.zip，把 plugins\\ 和 VRLive\\ 复制到：",
+              "Install BepInEx; unzip VRLive-Native.zip, copy plugins\\ and VRLive\\ to:" },
+            { "解压 VRLive-Native.zip，把 plugins\\ 和 VRLive\\ 复制到：",
+              "Unzip VRLive-Native.zip, copy plugins\\ and VRLive\\ to:" },
             { "重启 VaM。若重启后依旧如此，请重新安装 BepInEx 5.4.23.6",
               "Restart VaM. If it still fails, reinstall BepInEx 5.4.23.6" }
         };

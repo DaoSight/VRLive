@@ -129,7 +129,11 @@ namespace VrLive
         //
         // 面板从此只做只读诊断 —— 说清缺什么、该放哪，不替用户搬。这条线不要
         // 再为了「体验好一点」往回加：任何自动铺文件的行为都是同一个驳回理由。
-        const string DLL_WHERE = "BepInEx\\plugins\\  +  BepInEx\\VRLive\\";
+        // 原生 zip 内的目录布局是**相对 BepInEx 根**的（plugins\ 与 VRLive\），
+        // 用户解压后整体复制进 BepInEx\ 就位，谁都不用往 VaM 根目录丢东西。
+        // 2026-12-01 之前 zip 里放的是 install.bat，让用户双击去搬 —— 那也是
+        // 「交付脚本让用户执行」，与驳回信的口径太近，v1.4.7 一并去掉。
+        const string DLL_WHERE = "BepInEx\\";
 
         // 探测的连接预算。原生层在跑时 loopback 连接是亚毫秒级的，50 ms 就是
         // 200 倍的余量；没跑时这台机器要 2 秒才回 ECONNREFUSED，所以到点必须
@@ -405,7 +409,7 @@ namespace VrLive
             if (bepState == BEP_MISSING || bepState == BEP_BAD)
             {
                 if (natState == NAT_MISSING)
-                    return CLR_BAD + T("安装 BepInEx；dll 从 VRLive-Native.zip 复制到：")
+                    return CLR_BAD + T("安装 BepInEx；解压 VRLive-Native.zip，把 plugins\\ 和 VRLive\\ 复制到：")
                         + "\n" + DLL_WHERE + CLR_END;
                 return CLR_BAD + T("安装 BepInEx，然后重启 VaM") + CLR_END;
             }
@@ -422,10 +426,12 @@ namespace VrLive
             // 剩下的是 BEP_PRESENT：BepInEx 看着没毛病，但这次没验到原生。
             if (natState == NAT_MISSING)
             {
-                // 两行：第一行说做什么，第二行给两个目标目录。
+                // 两行：第一行说做什么，第二行给复制到哪儿。
                 // 旧版这里让用户去双击 PluginData 里的 bat —— 那条路已经被 Hub
-                // 审核判违规（插件投放可执行文件），现在只能让用户自己复制。
-                return CLR_WARN + T("dll 从 VRLive-Native.zip 复制到：")
+                // 审核判违规（插件投放可执行文件），现在连 zip 里的 bat 也不要了：
+                // 包内目录直接按 BepInEx 布局排好，解压、复制、重启，三步全是
+                // 用户自己的动作，我们不交付任何可执行脚本。
+                return CLR_WARN + T("解压 VRLive-Native.zip，把 plugins\\ 和 VRLive\\ 复制到：")
                     + "\n" + DLL_WHERE + CLR_END;
             }
 

@@ -39,13 +39,16 @@ LilyRender360 shader（MIT）。许可见文末。
 另外原生层必须在 Unity 建 D3D11 device **之前**注入进程，所以只能走 BepInEx，
 不能在运行时加载。
 
-因此它单独打成 `VRLive-Native-v<版本>.zip`。解压到 VaM 根目录，跑里面的 `install.bat`，
-或者手动复制这两个文件：
+因此它单独打成 `VRLive-Native-v<版本>.zip`，包内目录是相对 **BepInEx** 根排的，
+不是相对 VaM 根：
 
 ```
-VRLiveBootstrap.dll  ->  BepInEx\plugins\
-VRLiveNative.dll     ->  BepInEx\VRLive\
+plugins\VRLiveBootstrap.dll  ->  放进 BepInEx\plugins\
+VRLive\VRLiveNative.dll      ->  放进 BepInEx\VRLive\
 ```
+
+解压，把这两个文件夹整个复制进 `BepInEx\`，重启 VaM。VaM 根目录不新增任何东西，
+也没有安装脚本要跑 —— 搬两个文件夹就是全部安装动作。
 
 面板第二行会告诉你缺的是哪一个。插件只报告，从不写盘。
 
@@ -333,7 +336,8 @@ C# 那一层不用编译 —— VaM 加载场景时按 `VRLive.cslist` 现场编
 这个位置写的相对路径，挪出来就是错的。
 
 `dist/` 里那两份 DLL 是 v1.4.7 的构建产物，不想装编译器的直接拷
-（`make_native_zip.py` 会把它们连同 `install.bat` 打成 `VRLive-Native-v1.4.7.zip`）：
+（`make_native_zip.py` 会把它们按 BepInEx 布局（`plugins\` / `VRLive\`）打成
+`VRLive-Native-v1.4.7.zip`）：
 
 | 文件                    | sha256 前 16 位      |
 | --------------------- | ------------------ |

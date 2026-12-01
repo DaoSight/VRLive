@@ -41,13 +41,16 @@ Two reasons it cannot ride along inside the `.var`:
 The native layer is also injected **before** Unity creates the D3D11 device, so it has to
 go through BepInEx rather than being loaded at runtime.
 
-So it ships as `VRLive-Native-v<version>.zip`. Unzip it into the VaM root and run the
-`install.bat` inside, or copy the two files by hand:
+So it ships as `VRLive-Native-v<version>.zip`, with its folders laid out relative to your
+**BepInEx** folder rather than the VaM root:
 
 ```
-VRLiveBootstrap.dll  ->  BepInEx\plugins\
-VRLiveNative.dll     ->  BepInEx\VRLive\
+plugins\VRLiveBootstrap.dll  ->  into BepInEx\plugins\
+VRLive\VRLiveNative.dll      ->  into BepInEx\VRLive\
 ```
+
+Unzip it, copy both folders into `BepInEx\`, restart VaM. Nothing lands in the VaM root
+and there is no installer to run — moving two folders is the whole job.
 
 The panel's second line tells you which one is missing. It only reports — the plugin never
 writes to disk.
@@ -389,8 +392,8 @@ it only exists for IDE completion, and its `HintPath` is a relative path written
 `Custom/Scripts/VRLive` location. Move it elsewhere and it's wrong.
 
 The DLLs in `dist/` are the v1.4.7 build artifacts, packaged for anyone who'd
-rather not install a compiler (`make_native_zip.py` wraps them with `install.bat`
-into `VRLive-Native-v1.4.7.zip`):
+rather not install a compiler (`make_native_zip.py` lays them out relative to
+BepInEx — `plugins\` and `VRLive\` — in `VRLive-Native-v1.4.7.zip`):
 
 | File                  | first 16 hex of sha256 |
 | --------------------- | ---------------------- |
