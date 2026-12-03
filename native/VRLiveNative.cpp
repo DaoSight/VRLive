@@ -69,6 +69,16 @@ static void VrlHiResTimer()
 #define HTTP_PORT    8898     // 直播拉流端口，和上一条错开
 #define MAX_CLIENTS  4
 
+// 原生层接口版本。**必须与托管侧 VRLive.Health.cs 的 NATIVE_API_VER 相同。**
+//
+// 它不是 HELLO 里的 version=101 —— 那是协议版本，恒定不变，判不了新旧。
+// 这个数字专门回答「这份 dll 和这份脚本是不是同一次发的」：改命令集、
+// 改回包格式、改某个命令的语义，两边一起 +1。健康面板据此决定
+// `Native DLL:` 那一行能不能标绿。
+//
+// 108：加 FEEDS（同步喂帧，存文件逐帧录制）与 HELLO 的 api= 字段。
+#define VRLIVE_API_VER 108
+
 // ---------------------------------------------------------------- 全局状态
 
 static HINSTANCE            g_hInst = nullptr;
@@ -126,9 +136,12 @@ static void Log(const char* fmt, ...)
 
     if (g_logFile == INVALID_HANDLE_VALUE)
     {
-        g_logFile = CreateFileA(g_logPath, FILE_APPEND_DATA,
+        // CREATE_ALWAYS：每次进程启动、第一条日志落盘时截断。
+        // 句柄整个进程只打开一次，所以「截断」只会发生一次 —— 效果就是
+        // VRLiveNative.log 里永远只有**本次运行**，不会随着启动次数无限变长。
+        g_logFile = CreateFileA(g_logPath, GENERIC_WRITE,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     }
 
     if (g_logFile != INVALID_HANDLE_VALUE)
@@ -1356,6 +1369,11 @@ struct VrlStream
     volatile LONG         feedSlot;       // -1 = 没有可编的帧
 
     HANDLE        feedEvt;
+    // 同步喂帧用：编码线程每编完一帧 Set 一次，FEED 在投递后等它。
+    // 打开这个的后果是渲染线程被编码速度拖住 —— 存文件时这正是我们要的
+    // （一帧都不丢，游戏时间跟着编码节奏走），推流时绝对不能开。
+    HANDLE        encDoneEvt;
+    volatile LONG syncFeed;
     HANDLE        thread;
     volatile bool running;
     int           writeIdx;
@@ -2759,12 +2777,17 @@ static void VrlStreamClose()
     if (g_st.thread)
     {
         g_st.running = false;
+        g_st.syncFeed = 0;
         if (g_st.feedEvt) SetEvent(g_st.feedEvt);
+        // 同步喂帧时 FEED 正卡在 encDoneEvt 上，线程停了就没人 Set 了 —— 必须
+        // 在这里补一次，否则那个 Wait 要等到超时才返回。
+        if (g_st.encDoneEvt) SetEvent(g_st.encDoneEvt);
         WaitForSingleObject(g_st.thread, 3000);
         CloseHandle(g_st.thread);
         g_st.thread = nullptr;
     }
     if (g_st.feedEvt) { CloseHandle(g_st.feedEvt); g_st.feedEvt = nullptr; }
+    if (g_st.encDoneEvt) { CloseHandle(g_st.encDoneEvt); g_st.encDoneEvt = nullptr; }
 
     // 帧通道：线程已停，再关 socket 和缓冲
     if (g_st.frameListen && g_st.frameListen != INVALID_SOCKET)
@@ -3340,6 +3363,17 @@ static int VrlStreamStart(int w, int h, int mbps, int mode, int codec, int fps, 
         return -11;
     }
 
+    // 自动复位、初始无信号。与 feedEvt 严格配对：FEED 投递一次 = Wait 一次，
+    // 编码线程取一帧 = Set 一次。这样「等到的是自己这一帧」而不是上一帧。
+    g_st.encDoneEvt = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+    if (!g_st.encDoneEvt)
+    {
+        sprintf_s(out, cap, "CreateEvent(encDone) failed err=%lu", GetLastError());
+        VrlStreamClose();
+        return -11;
+    }
+    g_st.syncFeed = 0;
+
     // 独立编码线程。它只调 NVENC 会话函数（EncodePicture / LockBitstream），
     // **一次都不碰 D3D 上下文**，所以和 Unity 的渲染线程没有互等可言。
     //
@@ -3513,6 +3547,9 @@ static DWORD WINAPI VrlEncThread(LPVOID)
         if (slot < 0 || slot > 1 || !g_st.regSrc[slot])
         {
             g_st.dropped++;
+            // 投递方可能正卡在 encDoneEvt 上等这一帧，取不出来也得放行，
+            // 否则它要白等到 30 秒超时。
+            if (g_st.encDoneEvt) SetEvent(g_st.encDoneEvt);
             continue;
         }
 
@@ -3523,6 +3560,10 @@ static DWORD WINAPI VrlEncThread(LPVOID)
             // 只记前几次：设备一旦出事，后面每帧都会失败，刷屏没意义
             if (g_st.fedFrames < 8) Log("enc[%d]: %s", slot, msg);
         }
+
+        // 编完就放行 —— 不管成功还是失败。失败了让 STAT/STOP 里的计数去暴露，
+        // 在这里死等没有意义（同步喂帧的语义是「这一帧处理过了」，不是「成功了」）。
+        if (g_st.encDoneEvt) SetEvent(g_st.encDoneEvt);
     }
     return 0;
 }
@@ -3579,7 +3620,7 @@ static int VrlEncodeNow(int slot, char* out, int cap)
     if (rc == 0) g_st.fedFrames++;
     return rc;}
 
-static int VrlStreamFeed(unsigned long long ptr, char* out, int cap)
+static int VrlStreamFeed(unsigned long long ptr, char* out, int cap, bool sync)
 {
     if (!g_st.session || !g_st.running)
     {
@@ -3608,7 +3649,10 @@ static int VrlStreamFeed(unsigned long long ptr, char* out, int cap)
     // 是个定值。播放器按声明帧率排播放时间轴，收到的却少于预期 —— 时间轴一直
     // 欠账，缓冲就永远填不满（Pico 那个「一直缓冲」很可能就是这个）。压成恒定
     // 帧率后，时间轴稳定，解码器也不再被不规律间隔折腾。
-    if (g_st.fps > 0)
+    //
+    // 同步喂帧（FEEDS）必须跳过这段：它的节奏由编码器决定，一秒一帧也好，
+    // 按墙钟算出来的 nextFeedSec 只会在下一次投递时把这一帧判成「太早」丢掉。
+    if (!sync && g_st.fps > 0)
     {
         double nowSec = VrlNowSec();
         double step = 1.0 / (double)g_st.fps;
@@ -3630,6 +3674,25 @@ static int VrlStreamFeed(unsigned long long ptr, char* out, int cap)
     InterlockedExchange(&g_st.newFrame, 1);
     g_st.fedFrames++;
     SetEvent(g_st.feedEvt);
+
+    // 同步模式：等这一帧真的编完再返回。
+    //
+    // 这一句就是「逐帧录制」的全部 —— 调用方（C# 的渲染线程）被卡在这里，
+    // Unity 推进不到下一帧，Time.captureFramerate 下的游戏时间也跟着停住。
+    // 于是 fed 与 encoded 一一对应，一帧都不丢。
+    //
+    // 超时是给「编码器炸了 / 会话被回收」留的逃生口：真到那一步宁可退回异步
+    // （丢帧但画能出），也不能让 VaM 永久冻在 Wait 上。
+    if (sync)
+    {
+        g_st.syncFeed = 1;
+        DWORD w = WaitForSingleObject(g_st.encDoneEvt, 30000);
+        if (w != WAIT_OBJECT_0)
+        {
+            InterlockedExchange(&g_st.syncFeed, 0);
+            Log("FEEDS: 等编码超时 30s，本帧起退回丢帧模式");
+        }
+    }
 
     sprintf_s(out, cap, "%u %u", g_st.fedFrames, g_st.dropped);
     return 0;
@@ -4694,6 +4757,42 @@ static int RecvExact(SOCKET s, void* out, int n)
     return got;
 }
 
+// ---------------------------------------------------------------- NVENC 可用性
+//
+// 只回答一个问题：这台机器上有没有 NVIDIA 那套编码 API（= 是不是 N 卡）。
+// 影子见 HELLO 的 nvenc= 字段，托管侧重在健康面板上显示「需要 NVIDIA 显卡」
+// 并且把开始按钮灰掉 —— 没有它，点开始只会等来一句 LoadLibrary 失败。
+//
+// 判据刻意只到「DLL 能加载 + 能拿到 NvEncodeAPICreateInstance」：
+//   - A 卡 / 纯核显：system32 里没有 nvEncodeAPI64.dll，直接判 0。
+//   - 判不了「N 卡太老不支持 HEVC」（Kepler 及以前）。要判那个得建设备 + 开会话，
+//     几百毫秒，为一行状态不值；那种卡会让 START 回一句明确的 open session 错误。
+//   - 判不了「驱动太旧」。同理：真到那一步 START 的报错更具体。
+// 宁可漏判也不要误判 —— 误判一次就是把能用的机器锁死。
+//
+// 结果缓存：HELLO 每来一个客户端发一次，不能每次都 LoadLibrary。
+// -1 未探过 / 0 没有 / 1 有
+static int g_nvAvail = -1;
+
+static int NvApiAvailable()
+{
+    if (g_nvAvail >= 0) return g_nvAvail;
+
+    HMODULE lib = LoadLibraryA("nvEncodeAPI64.dll");
+    if (!lib)
+    {
+        g_nvAvail = 0;
+        Log("nvenc: nvEncodeAPI64.dll 不在（非 N 卡或没装驱动）");
+        return g_nvAvail;
+    }
+    bool ok = GetProcAddress(lib, "NvEncodeAPICreateInstance") != nullptr;
+    // 故意不 FreeLibrary：这个模块一旦被 LoadLibrary 过就跟着进程活着，
+    // 反复加载/卸载没有意义，反而在退出时多一个卸载顺序的坑。
+    g_nvAvail = ok ? 1 : 0;
+    Log("nvenc: nvEncodeAPI64.dll 在，NvEncodeAPICreateInstance=%s", ok ? "有" : "缺");
+    return g_nvAvail;
+}
+
 // 命令：
 //   PING           -> OK
 //   PTR <hex指针>  -> 解析设备与纹理，回 ADAPTER / TEX / OK
@@ -4702,7 +4801,12 @@ static int RecvExact(SOCKET s, void* out, int n)
 static void ServeClient(SOCKET client)
 {
     Log("client connected");
-    SendLine(client, "HELLO VRLiveNative version=%d", 101);
+    // api= 是给托管侧健康面板做版本比对的（见 VRLIVE_API_VER）。老脚本不认
+    // 这个字段也不会被它影响：它们只 StartsWith("HELLO")。
+    // nvenc= 同理：0 = 这台机器没有 NVENC（A 卡/核显），托管侧据此拒绝开始并
+    // 提示「需要 NVIDIA 显卡」。老脚本不读它，多了也不影响。
+    SendLine(client, "HELLO VRLiveNative version=%d api=%d nvenc=%d",
+             101, VRLIVE_API_VER, NvApiAvailable());
 
     char line[512];
     for (;;)
@@ -4838,13 +4942,29 @@ static void ServeClient(SOCKET client)
             }
             char msg[512];
             msg[0] = '\0';
-            int rc = VrlStreamFeed(pl, msg, sizeof(msg));
+            int rc = VrlStreamFeed(pl, msg, sizeof(msg), false);
             // 这条是每帧一次的路径：成功**不回包**，C# 侧不读也不等。
             // 失败也不回包（否则 ERR 会积在缓冲里，被下一条命令当成回复读走），只记日志。
             if (rc != 0) Log("FEED rc=%d %s", rc, msg);
             // 前 8 帧逐帧记账：能立刻分出「C# 那边停了」还是「编码器卡住了」
             else if (g_st.fedFrames <= 8)
                 Log("FEED#%u slot=%d", g_st.fedFrames, (int)g_st.feedSlot);
+        }
+        else if (_strnicmp(line, "FEEDS ", 6) == 0)
+        {
+            // 同步喂帧：投递后等编完再回 FEDOK。C# 那侧因此被卡住 —— 这就是
+            // 「逐帧录制」，一帧不丢，代价是渲染速度被编码速度锁死。
+            unsigned long long pl = 0;
+            if (sscanf_s(line + 6, "%llx", &pl) != 1)
+            {
+                SendLine(client, "ERR 102 FEEDS <hex ptr>");
+                continue;
+            }
+            char msg[512];
+            msg[0] = '\0';
+            int rc = VrlStreamFeed(pl, msg, sizeof(msg), true);
+            if (rc == 0) SendLine(client, "FEDOK %s", msg);
+            else SendLine(client, "ERR %d %s", rc, msg);
         }
         else if (_strnicmp(line, "MKSHARED ", 9) == 0)
         {

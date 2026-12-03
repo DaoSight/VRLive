@@ -11,4 +11,6 @@ src/VRLive.Native.cs
 src/VRLive.Timeline.cs
 src/VRLive.Video.cs
 src/VRLive.Perf.cs
+src/VRLive.Denoise.cs
+src/VRLive.Shot.cs
 src/MacGruber_Utils.cs

@@ -72,8 +72,10 @@ namespace VrLive
         // 每眼边长的「起步值」，同样按路线分：
         //   存文件 3840 —— 体积由 QP 决定，不看码率额度，能给的像素就给满
         //     （SBS 7680x3840，还在 NVENC 单幅 8192 宽的上限内）；
-        //   推流 1920 —— 那条路的每一帧都要塞进实时带宽，7680 宽实测撑不住。
-        const int STREAM_EYE_STREAM = 1920;
+        //   推流 2560 —— SBS 5120x2560。原先是 1920（3840x1920），2026-12-03 抬到
+        //     2560：1920 在头显里偏软，2560 是「细节看得出、36fps 还撑得住」的那档。
+        //     代价是自动码率从约 58 Mbps 涨到约 93 Mbps（均衡档），Wi-Fi 得够。
+        const int STREAM_EYE_STREAM = 2560;
         const int STREAM_EYE_FILE = 3840;
         // 推流地址的路径固定带 vr180：Pico 的播放器按 URL 里的字样决定投影，
         // live.m3u8 会被当成普通平面视频（详见 2026-11-19 的排查结论）。
@@ -114,6 +116,11 @@ namespace VrLive
         JSONStorableStringChooser streamQualityChooser;
         // 存文件专用：恒定 QP 的档位。推流不读这个（那条路必须 CBR）。
         JSONStorableFloat fileQpChooser;
+        // 录制时长上限（秒）。到点自动停。参考 VRenderer 的 "Seconds To Record"。
+        // 最小值 1、初始最大值 600、默认 300；当前值超过最大值就把范围抬上去，
+        // 不设天花板。只对存文件生效 —— 推流是实时的，没有「长度」这回事。
+        JSONStorableFloat   recordSecondsChooser;
+        UIDynamicSlider     recordSecondsUi;
         JSONStorableString bitrateInfo;      // 面板上那一行：算出来是多少、按什么算的
         // 这个信息框的行数不是常数：推流/存文件各一套文案，再加「上一次录完
         // 的实测」那半句，同一个面板宽度下会在 2~5 行之间折。写死高度就会
@@ -461,6 +468,15 @@ namespace VrLive
 
             StreamComposeSbs();
 
+            // 开发期实验：静态场景时间累积降噪。DEBUG_LOG = false 时第一行
+            // 就返回，一次 D3D 调用都不会多。见 VRLive.Denoise.cs。
+            DnUpdate();
+
+            // 双眼 SBS 截图：必须在 DnUpdate 之后 —— 此时 equirectSbs 才定稿。
+            // 内部只有 shotPending 为真时才干活，平时是一次 bool 判断。
+            // 见 VRLive.Shot.cs。
+            ShotTick();
+
             // 搬进 typed 纹理（GPU 内拷贝，走 Unity 自己的渲染线程）。
             // 两张交替：编码器编 A 的时候这张写 B。
             int s = feedSlot;
@@ -482,13 +498,21 @@ namespace VrLive
                 return;
             }
 
-            // 只写不读：原生对 FEED 不回包，渲染线程**绝不**在这里等它。
-            // 编码发生在原生的独立线程上，那边只调 NVENC 的函数，不碰
-            // Unity 的立即上下文，所以这边不用让路，也不会互等。
-            if (tr) StreamTrace("push#" + streamTraceN + " 3.feed");
+            // 存文件 = 逐帧录制：发 FEEDS，原生等这一帧真的编完才回 FEDOK，于是
+            // 渲染线程卡在这里，Unity 推不到下一帧，captureFramerate 下的游戏时间
+            // 也跟着停住。fed 与 encoded 一一对应，一帧都不丢。
+            //
+            // 推流必须实时，仍然走 FEED（只写不读、新帧覆盖旧帧）。
+            //
+            // 实测：编码器跟不上的时候（8K 高码率、或叠加了任何逐帧后处理），
+            // 异步喂帧 820 帧里丢了 769 帧，成片只剩 49 帧 / 0.8 秒，音频却有
+            // 13.7 秒 —— 音画长度差十几倍。异步路线录出来的根本不是那段时间的画面。
+            bool syncFeed = !streamHttp;
+            if (tr) StreamTrace("push#" + streamTraceN + (syncFeed ? " 3.feeds" : " 3.feed"));
             try
             {
-                NativeSend("FEED " + feedPtr[s].ToString("X"));
+                if (syncFeed) NativeCommand("FEEDS " + feedPtr[s].ToString("X"), 1);
+                else NativeSend("FEED " + feedPtr[s].ToString("X"));
                 if (tr) StreamTrace("push#" + streamTraceN + " 4.sent");
             }
             catch (Exception e)
@@ -511,6 +535,40 @@ namespace VrLive
 
                 StreamUpdateStat();
             }
+        }
+
+        // 当前值超过最大值就把范围抬上去，不设上限。
+        //
+        // 两处都要改：JSONStorableFloat.max 是数据侧的边界，
+        // UIDynamicSlider.slider.maxValue 是 UGUI Slider 自己缓存的一份，不跟着走。
+        // 只改前者，滑块会停在旧的位置上，拖不出来。
+        void GrowRecordSecondsMax(float v)
+        {
+            if (recordSecondsChooser == null) return;
+            float need = Mathf.Ceil(v);
+            if (need <= recordSecondsChooser.max) return;
+            recordSecondsChooser.max = need;
+            if (recordSecondsUi != null && recordSecondsUi.slider != null)
+                recordSecondsUi.slider.maxValue = need;
+            SilentLog("VRLive: 录制时长上限 -> " + need);
+        }
+
+        // 到点自动停。
+        //
+        // 判据只看 streamFed：存文件走 FEEDS 同步喂帧，fed 与 encoded 一一对应，
+        // 所以 fed / fps 就是成片时长。推流的 fed 含被覆盖的帧，不适用，也不该停。
+        void StreamDurationTick()
+        {
+            if (!streamOn || streamHttp) return;
+            if (recordSecondsChooser == null) return;
+
+            int fps = Mathf.Max(1, activeStreamFps);
+            long limit = (long)Mathf.Round(recordSecondsChooser.val * fps);
+            if (limit < 1 || streamFed < limit) return;
+
+            EmitPerfLine("录制时长 | 到点自动停：" + streamFed + " 帧 / " + fps
+                + " fps = " + (streamFed / (float)fps).ToString("F1") + " 秒");
+            StreamStop();
         }
 
         // 所有入口（面板按钮 / F12 热键 / VaM 触发器）都从这里进，忙锁只有一处。
@@ -555,6 +613,17 @@ namespace VrLive
             {
                 SilentErr("VRLive: 相机需要立体渲染（单眼模式没有左右视角）。");
                 nativeInfo.val = "<color=red>" + T("相机需要立体渲染") + "</color>";
+                return;
+            }
+
+            // 存文件走 FEEDS，而 FEEDS 是 api 108 才有的命令。版本不符时原生把它
+            // 当未知命令回 ERR —— 不抛异常、HUD 的送帧数照涨，只是一帧都编不进去，
+            // 录完是个空文件。这种静默失败必须在开流前拦住，不能靠用户回头猜。
+            // 2026-12-03 起按钮本身就会被 HealthBlocksStart 锁掉，这里只是兜底：
+            // 热键、脚本调用、或探测结果刚好在这一帧翻成 stale 时，仍然进得来。
+            if (!streamHttp && healthProbed && natState == NAT_STALE)
+            {
+                HostError(NativeVerHint());
                 return;
             }
 
@@ -932,6 +1001,7 @@ namespace VrLive
             }
 
             streamOn = false;
+            DnRelease();      // 实验用的累计缓冲，停流就还掉（5120x2560 一份不小）
             FrameDisconnect();
             // 尽早还原：后面 STOP 要等原生 flush，几秒都有可能，别让用户
             // 在这几秒里看着一屏糙阴影。
@@ -1059,7 +1129,7 @@ namespace VrLive
             if (Mathf.RoundToInt(streamFpsChooser.val) != want)
                 streamFpsChooser.val = want;
 
-            // 每眼边长也按路线拨回起步值：存文件给满 3840，推流回 1920。
+            // 每眼边长也按路线拨回起步值：存文件给满 3840，推流回 2560。
             // 边长本来就是用户自己挑的，切换路线就是重新选一次。
             int eyeWant = streamHttp ? STREAM_EYE_STREAM : STREAM_EYE_FILE;
             if (streamEyeSizeChooser != null && ((int)streamEyeSizeChooser.val & ~1) != eyeWant)

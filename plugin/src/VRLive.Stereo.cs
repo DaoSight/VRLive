@@ -187,7 +187,7 @@ namespace VrLive
                 int h = Mathf.RoundToInt(w / (segTanH[i] / segTanV[i]));
                 h &= ~7;
                 h = Mathf.Max(64, h);
-                segFaces[i] = GetRenderTexture(w, h, myMsaaLevel, true);
+                segFaces[i] = GetRenderTexture(w, h, myMsaaLevel, true, SegMipsOn());
             }
             segFacesAngRes = AngRes();
             segFacesAspect = (segCount > 0) ? segTanH[0] / segTanV[0] : -1f;
@@ -225,6 +225,10 @@ namespace VrLive
 
                 cam.backgroundColor = bg;
                 cam.Render();
+
+                // mip 在渲染之后、合成之前补。桌面 D3D11 上 GenerateMips 是
+                // 一次 GPU 侧的降采样，比 autoGenerateMips 那条隐式路径可控。
+                if (rt.useMipMap) rt.GenerateMips();
             }
         }
 

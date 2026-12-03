@@ -415,6 +415,9 @@ namespace VrLive
                         long h = (long)(w / (segTanH[i] / segTanV[i]));
                         segTotal += 8L * (long)msaaFactor * w * h;
                     }
+                    // mip 链是颜色部分的 4/3 倍（深度没有 mip）。
+                    if (SegMipsOn())
+                        segTotal += segTotal / 3L;
                     return (segTotal + cubemapFace + 2f * equirect + output) * bytesToGB;
                 }
 
@@ -485,6 +488,9 @@ namespace VrLive
                             || request.StartsWith("SRC") || request.StartsWith("PROBE")
                             || request.StartsWith("SHARE") || request.StartsWith("PTR"))
                             lineMs = 30000;
+                        // 同步喂帧：原生要等这一帧真的编完才回 FEDOK，8K 一帧
+                        // 几百毫秒是常态，4 秒的默认超时会把正常慢帧误判成通道坏了。
+                        else if (request.StartsWith("FEEDS")) lineMs = 30000;
                         // STAT 是每秒一次的采样，跑在主线程上：正常回包是微秒级，
                         // 万一不回也只该卡半秒而不是四秒 —— 四秒的卡顿会被当成
                         // 「VaM 死了」，而它只是为了给 HUD 补一个数字。

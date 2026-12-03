@@ -75,6 +75,9 @@ namespace VrLive
             { "相机码率",                             "Bitrate" },
             { "存文件画质 QP",                        "File QP" },
             { "相机帧率（恒定）",                     "Output FPS" },
+            { "录制时长（秒）",                       "Seconds To Record" },
+            // 桌面 HUD 第三行「已录 / 目标帧数」的单位
+            { "帧",                                   "frames" },
             { "全部设置为real time",                  "All → Real Time" },
             { "全部设置为 game time",                 "All → Game Time" },
             { "渲染模式",                             "Render Mode" },
@@ -82,6 +85,7 @@ namespace VrLive
             { "单眼1相机FOV",                         "Single-Cam FOV" },
             { "瞳距（毫米）",                         "IPD (mm)" },
             { "VR 与平面 MSAA",                       "MSAA (VR & Flat)" },
+            { "段纹理 mipmap（治锯齿，需 MSAA 关闭）", "Segment mipmap (needs MSAA off)" },
             { "相机目标",                             "Camera Target" },
             { "相机目标（新增 Atom 后请重载插件）",   "Camera Target (reload plugin after adding atoms)" },
             { "目标帧率上限",                         "Frame Rate Cap" },
@@ -231,13 +235,36 @@ namespace VrLive
             { "原生层不可用，热键已忽略",             "Native layer unavailable - hotkey ignored" },
             { "准备就绪",                             "Ready" },
             { "原生层启动失败，请重启 VaM",            "Native layer failed to start - restart VaM" },
+            // 没有 NVENC（A 卡 / 纯核显）。状态行一行，建议行一行 —— 建议行多说的
+            // 那半句是给 Hub 上装了才发现不支持的人看的，省得他去重装 BepInEx。
+            { "需要 NVIDIA 显卡",                     "Nvidia GPU needed" },
+            { "需要 NVIDIA 显卡（插件用 NVENC 编码，A 卡和核显不支持）",
+              "Nvidia GPU needed - encoding uses NVENC, AMD/Intel not supported" },
+            // 版本比对（HELLO 的 api= 与 NATIVE_API_VER 不符）。
+            // 状态行只说**原因**（过旧 / 过新 / 试验版），一个数字都不显示 ——
+            // api 号对不上任何下载链接。建议行由 NativeVerHint() 拼出发行包全名
+            // （VRLive-Native-v1.4.8，名字在 Health.cs 的 NATIVE_VER_NAME 里）。
+            { "版本过旧",                             "Version too old" },
+            { "版本过新",                             "Version too new" },
+            { "试验版",                               "Experimental" },
+            { "更新到",                               "Update to" },
+            { "换成",                                 "Switch to" },
+            { "换回",                                 "Switch back to" },
             { "无法定位 VaM 目录",                    "Can't locate the VaM folder" },
             { "8899 被占用，关掉那个程序",            "8899 is in use - close that app" },
             { "安装 BepInEx，然后重启 VaM",            "Install BepInEx, then restart VaM" },
-            { "解压 VRLive-Native.zip，把里面的内容复制到 BepInEx\\ 里",
-              "Unzip VRLive-Native.zip, copy its contents into BepInEx\\" },
+            { "解压",                                 "Unzip" },
+            { "，把里面的内容复制到 BepInEx\\ 里",
+              ", copy its contents into BepInEx\\" },
             { "重启 VaM。若重启后依旧如此，请重新安装 BepInEx 5.4.23.6",
-              "Restart VaM. If it still fails, reinstall BepInEx 5.4.23.6" }
+              "Restart VaM. If it still fails, reinstall BepInEx 5.4.23.6" },
+            // ---------- 双眼 SBS 截图（VRLive.Shot.cs）----------
+            // 按钮标题带 F10，英文那侧也要带上，不然英文界面里看不出还有热键。
+            { "截图：双眼 SBS（F10）",                "Snapshot: stereo SBS (F10)" },
+            { "截图：先开始录制或推流",               "Snapshot: start streaming or recording first" },
+            { "截图：已排队",                         "Snapshot: queued" },
+            { "截图：已保存",                         "Snapshot: saved" },
+            { "截图失败",                             "Snapshot failed" }
         };
 
         string T(string zh)

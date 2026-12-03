@@ -90,6 +90,8 @@ namespace VrLive
         // false（v1.4.4 发行版）。下次要再查，改这一行即可。
         // 同日又开过两次：preloader 崩溃检测为什么没触发、健康面板状态表重排后
         // 各档是否正确。**查完必须改回 false —— v1.4.6 发行版是 false。**
+        // 2026-12-01 为「时间累积降噪」原型开着（面板上会多出两个实验控件），
+        // 见 VRLive.Denoise.cs。该原型已实测封存（无时域噪声可降），改回 false。
         static readonly bool DEBUG_LOG = false;
 
         // ---- 预览基准日志 ----
@@ -181,7 +183,7 @@ namespace VrLive
                 LogLine("# 启动 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
                 LogLine("# 每行一次采样（1 秒）。fps 是预览窗口实际渲染出来的帧率，不是面板上的目标值。");
                 LogLine("# 采样写进 VaM 的 output_log.txt（搜 VRLive |），面板上同时显示最新一行。");
-                LogLine("# 时间 | fps | 投影 | 立体 | 预览贴图 | 立方体面 | 等距柱状 | 最终输出 | MSAA | 后处理 | 命令缓冲 | 面数 | 渲 ms 占 % 峰");
+                LogLine("# 时间 | fps | 投影 | 立体 | 预览贴图 | 等距柱状 | 最终输出 | MSAA | 近/远裁剪面 渲染路径 | 阴影 | 后处理 | 命令缓冲 | 渲 遍数 | 渲 ms 占 % 峰");
                 logReady = true;
                 DebugLog("VRLive: 性能采样已启动，1 秒/行，搜 VRLive |");
             }
@@ -296,18 +298,33 @@ namespace VrLive
                 sb.Append("-");
             sb.Append(" | ");
             sb.Append("MSAA ").Append(myMsaaLevel).Append(" | ");
+            // 相机的近/远裁剪面 + 渲染路径。这两个值从来没被我们设过 ——
+            // CreateFlatCamera 是 Instantiate VaM 的 hiResScreenshotCamera，
+            // 连设置一起复制。打出来是为了回答问题时有数，不是要改它们：
+            // 远平面只决定视锥剔除的边界，房间墙体都在几十米内，
+            // 压到 100 也剔不掉任何东西，跟帧率基本无关。
+            if (renderCam != null)
+            {
+                sb.Append("剪 ").Append(renderCam.nearClipPlane.ToString("0.###"))
+                  .Append("/").Append(renderCam.farClipPlane.ToString("0"))
+                  .Append(" ").Append(renderCam.actualRenderingPath.ToString()).Append(" | ");
+            }
             // 阴影状态必须打出来：这个开关直接决定每帧多算 10 遍 shadow pass，
             // 不显示的话，两次采样对不上都不知道是不是它变了。
             sb.Append("阴影 ").Append(cubemapSkipShadowChooser != null && cubemapSkipShadowChooser.val ? "关" : "开");
-            // 预算档位跟着阴影状态一起打：两次采样帧率不同时，先看这两项变没变，
-            // 别把「改了预算」当成「改了场景」。
+            // 预算三项**总是**打。只在「预算已应用」时才打的话，默认档（完整）
+            // 等于什么都不显示，而那正是「房间场景为什么慢」最需要看的一行：
+            //   距（shadowDistance）= shadow map 覆盖半径，房间的墙和家具全在里面
+            //   影（shadowResolution）= 一遍 shadow pass 的填充量，Medium 是 High 的 1/4
+            //   层（cascades）= 一张 map 拆几份，越多每帧越贵
+            // 注意这三项与相机 farClipPlane 完全无关，只跟 QualitySettings 有关。
             if (shadowBudgetApplied)
-            {
-                sb.Append(QualitySettings.shadowCascades == 1 ? "/预算省" : "/预算平衡");
-                sb.Append(" 层").Append(QualitySettings.shadowCascades);
-                sb.Append(" 影").Append((int)QualitySettings.shadowResolution);
-                sb.Append(" 距").Append(QualitySettings.shadowDistance.ToString("0"));
-            }
+                sb.Append(QualitySettings.shadowCascades <= 1 ? "/预算省" : "/预算平衡");
+            else
+                sb.Append("/原值");
+            sb.Append(" 层").Append(QualitySettings.shadowCascades);
+            sb.Append(" 影").Append((int)QualitySettings.shadowResolution);
+            sb.Append(" 距").Append(QualitySettings.shadowDistance.ToString("0"));
             sb.Append(" | ");
             sb.Append("后处理 ").Append(usePostProcessing.val ? "开" : "关").Append(" | ");
             sb.Append("命令缓冲 ").Append(useCommandBuffers.val ? "开" : "关");
@@ -323,11 +340,21 @@ namespace VrLive
                 // 反而会在画面中间留两道空白（见 RenderCubemap 里的说明）。
                 // 上中下两种实现在遍数上都是 3（分段 3 段 / 立方图跳左右各 3 面），
                 // 上下只有在分段材质到位时才是 2，否则回落到 5 面立方图。
+                //
+                // 单面档（STEREO_SINGLE140）以前漏在这里：它走的是分段路径、
+                // segCount = 1，每眼只渲 1 遍，但这段代码按「非上中下/非上下
+                // 的 180° 就是 5 面」算成 5，于是面板显示「渲 10 遍」，
+                // 实际只渲了 2 遍 —— 会把排查方向带偏（以为遍数是瓶颈）。
+                // 判据必须和 Preview.cs 里 useSegments 那一段保持一致。
                 bool column3 = bStereoRender && b180Degrees && stereoMode == STEREO_COLUMN;
                 bool dual2 = bStereoRender && b180Degrees
                              && stereoMode == STEREO_DUAL_120
                              && _segmentsMat != null && _segmentsMat.shader != null;
-                int perEye = column3 ? 3 : (dual2 ? 2 : (b180Degrees ? 5 : 6));
+                bool single1 = bStereoRender && b180Degrees
+                               && stereoMode == STEREO_SINGLE140
+                               && _segmentsMat != null && _segmentsMat.shader != null
+                               && segCount == 1;
+                int perEye = column3 ? 3 : (dual2 ? 2 : (single1 ? 1 : (b180Degrees ? 5 : 6)));
                 passes = perEye;
                 if (bStereoRender && streamOn) passes *= 2;
             }

@@ -224,7 +224,9 @@ namespace VrLive
             // 上限 4096：这张是 180° 等距柱状图，SBS 宽 = 单眼 ×2 = 8192，正好是 NVENC
             // 的宽度上限。再多一个像素不是变慢，是 nvEncInitializeEncoder 直接回
             // NV_ENC_ERR_INVALID_PARAM、会话当场作废，所以不给这个选项。
-            streamEyeSizeChooser = new JSONStorableFloat("相机单眼分辨率", 1920, 480, 4096, true, true);
+            // 初值跟路线走（推流 2560 / 存文件 3840），之后由 ApplyTargetDefaults 拨。
+            streamEyeSizeChooser = new JSONStorableFloat("相机单眼分辨率",
+                streamHttp ? STREAM_EYE_STREAM : STREAM_EYE_FILE, 480, 4096, true, true);
             RegisterFloat(streamEyeSizeChooser);
             LocReg(CreateSlider(streamEyeSizeChooser, true), "相机单眼分辨率");
 
@@ -253,6 +255,18 @@ namespace VrLive
             RegisterFloat(fileQpChooser);
             LocReg(CreateSlider(fileQpChooser, true), "存文件画质 QP");
             fileQpChooser.setCallbackFunction += (float v) => { RefreshBitrateInfo(); };
+
+            // 录制时长（参考 VRenderer 的 "Seconds To Record"）。
+            // 最小值 1、初始最大值 600、默认 300。constrained=false 才能手填超过
+            // 当前最大值，再由回调把范围抬上去（不设上限）。
+            recordSecondsChooser = new JSONStorableFloat("录制时长（秒）", 300f, 1f, 600f, true, true);
+            recordSecondsChooser.constrained = false;
+            RegisterFloat(recordSecondsChooser);
+            recordSecondsUi = CreateSlider(recordSecondsChooser, true);
+            recordSecondsUi.rangeAdjustEnabled = true;   // 参考图里的 Ranges 1X / 10X
+            if (recordSecondsUi.slider != null) recordSecondsUi.slider.wholeNumbers = true;
+            LocReg(recordSecondsUi, "录制时长（秒）");
+            recordSecondsChooser.setCallbackFunction += (float v) => { GrowRecordSecondsMax(v); };
 
             // 自动档下这个滑块不参与开流，只是保留上次手填的值；实际用多少看下面这行。
             bitrateInfo = new JSONStorableString("BitrateInfo", "");
@@ -362,6 +376,52 @@ namespace VrLive
             };
             JSONStorableFloat ipdChooser = SetupSliderLocRange("瞳距（毫米）", DEFAULT_IPD, 40, 90, true, "瞳距（毫米）");
             JSONStorableStringChooser msaaChooser = SetupChooserLoc("VR 与平面 MSAA", MSAA_NAMES, DEFAULT_MSAA_IDX, true, "VR 与平面 MSAA", "Off", "2x", "4x", "8x");
+
+            // 段纹理 mipmap 紧跟 MSAA 建、**同一侧（rightSide=true）**：
+            // 两者互斥（Unity 的 MSAA RT 不能带 mipmap，会静默关掉），所以勾 mip
+            // 之前必须把 MSAA 拨到「关闭」。放一起用户才看得见这层关系。
+            // ⚠ 第四个参数是 CreateToggle 的 rightSide，不是「默认值」—— 之前建在
+            // 下方「渲染开关」组里、且传了 false，结果和 MSAA 一个左一个右（2026-12-03）。
+            //
+            // 默认**关**，与 v1.4.7 一致。原因：默认输出 8K，每眼 3840 宽铺 180°
+            // 是 21.3 px/度，而角分辨率默认 22 → 源/输出比 1.03，复合阶段几乎不缩小，
+            // 硬件永远选 mip0，mip 链白建还白占 33% 显存（2026-12-03 实测「勾了一点
+            // 变化都没有」就是这条）。它真正起作用要 4K 输出（比值 2.06，正好 mip1）
+            // 或把角分辨率抬到 34 以上（比值 1.6，代价是段 RT 填充量涨 2.4 倍）。
+            segMipChooser = SetupToggleLoc("段纹理 mipmap（治锯齿，需 MSAA 关闭）", false, true,
+                                           "段纹理 mipmap（治锯齿，需 MSAA 关闭）");
+            segMipChooser.setCallbackFunction += (bool v) =>
+            {
+                // 段 RT 尺寸没变，但 descriptor 变了，必须重建 —— 只置 myNeedSetup 的话
+                // 下面那条 resize 比较会因为 oldMsaaLevel 没变而跳过。
+                oldMsaaLevel = -1;
+                myNeedSetup = true;
+                // 这一行走 LogMessage 而不是 DebugLog：发行版 DEBUG_LOG=false 时
+                // 前者照常落进 output_log，是唯一能在外部确认「到底生没生效」的口子。
+                //
+                // 判据必须带上「源/输出比」：只看 MSAA 会写出「实际生效 = 是」而实际
+                // 一次都采不到 mip —— 2026-12-03 就是这么把人误导了。LOD 要够 0.5
+                // 才会真去采 mip1，即比值 ≥ 约 1.4。
+                if (SuperController.singleton != null)
+                {
+                    float src = AngRes();
+                    float outp = (lastEqEyeW > 0)
+                        ? lastEqEyeW / (b180Degrees ? 180f : 360f) : 0f;
+                    string verdict;
+                    if (!v) verdict = "关";
+                    else if (myMsaaLevel > 1) verdict = "否（MSAA 必须为「关闭」）";
+                    else if (outp <= 0f) verdict = "等预览跑起来才能判断";
+                    else if (src / outp >= 1.4f)
+                        verdict = "是（源 " + src.ToString("F0") + " / 输出 " + outp.ToString("F1")
+                            + " px/度，比 " + (src / outp).ToString("F2") + "）";
+                    else
+                        verdict = "否 —— 源 " + src.ToString("F0") + " / 输出 " + outp.ToString("F1")
+                            + " px/度，比 " + (src / outp).ToString("F2")
+                            + " < 1.4，复合阶段几乎不缩小，采不到 mip1";
+                    SuperController.LogMessage("VRLive: 段纹理 mipmap = " + (v ? "开" : "关")
+                        + "，MSAA = " + myMsaaLevel + "，实际生效 = " + verdict);
+                }
+            };
 
             List<string> sceneAtoms = new List<string>() { "无" };
             foreach (string id in SuperController.singleton.GetAtomUIDs())
@@ -781,6 +841,17 @@ namespace VrLive
                 }
             };
 
+            // ===================== 13. 最下方：双眼 SBS 截图 =====================
+            // 存的是编码器真正吃到的那一张（equirectSbs），不是桌面截图 ——
+            // 后者是预览相机画面，没有双眼并排，也没法跟推流结果逐像素对齐。
+            // 只在开流/录制时可用：equirectSbs 由 StreamStart 创建、StreamStop 销毁。
+            //
+            // 代价写清楚：一次 5120x2560 的 ReadPixels + PNG 编码是秒级同步操作，
+            // 按下去会当场卡一帧。不做降采样 —— 要对照就得是原尺寸。
+            // 见 VRLive.Shot.cs。
+            UIDynamicButton shotButton = Utils.SetupButton(this, "截图：双眼 SBS（F10）", ShotTake, false);
+            LocReg(shotButton, "截图：双眼 SBS（F10）");
+
             // 控件全部建完、回调都接上之后再整体翻一次。建的过程中每个控件已经
             // 按当前语言写过一次标题，这里重跑是为了兜住「之后 label 又被改回
             // 中文」的情况 —— 真机出现过一个下拉标题停在中文（渲染模式），
@@ -1048,6 +1119,19 @@ namespace VrLive
                 hudText1 = (eye * 2) + "x" + eye + "   " + fps.ToString("F1")
                     + " fps   QP " + qp + (rate.Length > 0 ? "   " + rate : "");
                 hudText2 = GetVAMPath() + "/Saves/VrLive";
+
+                // 已录 / 目标帧数，接在第一行末尾 —— 不加第三行：HUD 一变高，
+                // 预览窗口就得跟着让位（HudBottomReserve），平白多一处联动。
+                // 目标按「录制时长 × 目标帧率」现算而不是开流时存快照：录制中
+                // 拖滑块改秒数，这里要跟着变，才能和 StreamDurationTick 的判据对齐。
+                int tgtFps = Mathf.Max(1, activeStreamFps);
+                long total = 1;
+                if (recordSecondsChooser != null)
+                    total = (long)Mathf.Round(recordSecondsChooser.val * tgtFps);
+                if (total < 1) total = 1;
+                long pct = streamFed * 100L / total;
+                if (pct > 100L) pct = 100L;
+                hudText1 += "   " + streamFed + "/" + total + " " + T("帧") + " " + pct + "%";
             }
         }
 

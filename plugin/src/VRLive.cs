@@ -511,6 +511,15 @@ namespace VrLive
         // 「源图不比 8K 输出软」。下限 10、上限 55 见 angResChooser 那段。
         private const float DEFAULT_ANG_RES = 22f;
         private const int DEFAULT_ASPECTRATIO_IDX = 6;
+        // MSAA 默认 2x，段纹理 mipmap 默认关 —— 与 v1.4.7 一致。
+        //
+        // 曾经反过来试过（mip 开 + MSAA 关），被实测否掉：默认输出是 8K，
+        // 每眼 3840 宽铺 180° = 21.3 px/度，而角分辨率默认 22，源/输出比 1.03，
+        // 复合阶段几乎没有缩小 → 硬件永远选 mip0，mip 链白建、一次不采。
+        // 8K 下的锯齿来自几何边缘，只有 MSAA 治得了；mip 治的是缩小走样。
+        // 要用 mip 的人是自己切到 4K 输出的（那里比值 2.06，正好 mip1）。
+        // 注意：MSAA RT 不能带 mipmap（Unity 静默关掉），所以勾 mip 时必须先把
+        // MSAA 拨到「关闭」，这是唯一需要配对的地方，代码不替用户联动。
         private const int DEFAULT_MSAA_IDX = 1;
         // JPEG by default: PNG encoding at 8K costs seconds per frame, and the frames are
         // almost always re-encoded into a video afterwards anyway.
@@ -1057,6 +1066,15 @@ namespace VrLive
                             streamStat.val = T(streamOn ? "热键：已开始" : "热键：已停止");
                     }
                 }
+                // F10：抓一张双眼 SBS（开发期对照），见 VRLive.Shot.cs。
+                // 和上面那组刻意分开：F12/F11 是开关流，有 HealthBlocksStart 一整套
+                // 拦截（原生层不在就得拦）；截图走的是 Unity 自己的 ReadPixels，
+                // 不依赖原生层，原生挂了照样能抓 —— 那正是排查时最需要的东西。
+                if (Input.GetKeyDown(KeyCode.F10))
+                {
+                    ShotTake();
+                }
+
                 if (hideOtherCamsChooser != null && hideOtherCamsChooser.val
                     && Input.GetKeyDown(KeyCode.Escape))
                 {
@@ -1080,6 +1098,10 @@ namespace VrLive
                     // 所以 WAV 时长天然等于「帧数 / 帧率」，不会跟视频错位。
                     // 放在推帧之后，单帧失败也不会少录一段。
                     RecordFrameAudio();
+
+                    // 录制时长到了就停。放在音频之后：最后一帧的声音也不能少。
+                    // 内部只有两个 bool 判断，没到点就返回。
+                    StreamDurationTick();
                 }
 
                 UpdatePerfInfo();

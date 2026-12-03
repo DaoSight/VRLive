@@ -74,6 +74,20 @@ namespace VrLive
         // 半面模式的清场标记：从别的模式切过来时清一次，之后不再动。
         int halfFaceClearedSize = -1;
         JSONStorableBool halfFaceChooser;
+        // 段纹理开 mipmap。只在 MSAA「关闭」时生效（Unity 的 MSAA RT 不支持 mip）。
+        // 治的是合成阶段 2:1 缩小的锯齿，代价是 +33% 段纹理显存，不加采样数。
+        JSONStorableBool segMipChooser;
+        // 最近一次预览/开流用的**单眼输出宽度**（px），0 = 还没建过。
+        // 只给 mip 那条日志算「源/输出比」，不参与任何渲染决策 —— 那个比值决定
+        // mip 到底采不采得到，光看 MSAA 是判不出来的（2026-12-03 踩过）。
+        int lastEqEyeW = 0;
+
+        // 三个地方要问同一个问题（建 RT、显存估算、截图文件名），收成一处，
+        // 免得三处判据漂了 —— MSAA 一旦 > 1，Unity 会静默把 mip 关掉。
+        bool SegMipsOn()
+        {
+            return segMipChooser != null && segMipChooser.val && myMsaaLevel <= 1;
+        }
         int oldRenderMode;
         int oldResolution;
         float oldOverlap;
@@ -183,7 +197,7 @@ namespace VrLive
         // 天生对应视频第一帧。中间那几秒只要没有帧被喂出去，就没有空白。
         // （旧代码按墙钟秒补了一段静音，实测既没落进文件、又会制造错位。）
         float streamT0;
-        int streamEyeSize = 1920;      // 每眼边长（180 度模式是正方形）
+        int streamEyeSize = STREAM_EYE_STREAM;   // 每眼边长（180 度模式是正方形）
         int streamMbps = 100;
         long streamFed, streamDrop;
         int streamFpsFrames;
@@ -403,6 +417,8 @@ namespace VrLive
                 eqW = streamEyeSize & ~1;   // 编码器要偶数
                 eqH = eqW;
             }
+            // mip 日志要用的单眼输出宽度（见 segMipChooser 的回调）
+            lastEqEyeW = eqW;
 
             // 深度缓冲必须给（原来这里是 false）：
             //   全景模式下这两张只是 CubemapToEquirectShader 的画布，只要颜色；
@@ -986,10 +1002,30 @@ namespace VrLive
 
         RenderTexture GetRenderTexture(int width, int height, int msaa, bool depth)
         {
+            return GetRenderTexture(width, height, msaa, depth, false);
+        }
+
+        // mips = true 时给这张 RT 生成 mip 链。
+        //
+        // 只给段纹理用。合成那一步是 2:1 缩小（源 22 px/度 → 输出 10.67 px/度），
+        // 而 SegmentsToEquirect 里是 `tex2D`（隐式 LOD）—— 只要有 mip 链，
+        // 硬件自己按导数选 mip 1，等于免费做一次 2×2 盒式平均。
+        // 没有 mip 时采样点常常落在纹素中心，退化成零滤波，1 像素硬边原样留下，
+        // 这就是 2x MSAA 下锯齿的来路。
+        //
+        // 代价是 mip 链的 +33% 显存和每帧一次 GenerateMips，**不加采样数**，
+        // 所以不像 4x MSAA 那样把帧时间抬一半。
+        // Unity 的 MSAA RT 不支持 mipmap（会静默关掉），调用方负责只在 msaa == 1 时打开。
+        RenderTexture GetRenderTexture(int width, int height, int msaa, bool depth, bool mips)
+        {
+            bool useMips = mips && msaa <= 1;
             RenderTextureDescriptor descriptor = new RenderTextureDescriptor(width, height, renderTextureFormat, depth ? 24 : 0);
             descriptor.msaaSamples = msaa;
+            // 不要 autoGenerateMips：它依赖「相机渲染完自动补 mip」这条隐式行为，
+            // 实测没有生效（三张截图的平坦区逐位相同 = mip 根本没被采到）。
+            // 改成 RenderSegments 里 cam.Render() 之后显式 GenerateMips()，确定性更好。
             descriptor.autoGenerateMips = false;
-            descriptor.useMipMap = false;
+            descriptor.useMipMap = useMips;
             descriptor.sRGB = true;
             RenderTexture texture = new RenderTexture(descriptor);
             texture.filterMode = FilterMode.Bilinear;
@@ -1000,6 +1036,8 @@ namespace VrLive
             long px = (long)width * (long)height;
             long oneSample = px * 4L;
             long per = oneSample * (msaa > 1 ? msaa : 1) + (depth ? oneSample * (msaa > 1 ? msaa : 1) : 0L);
+            // mip 链总长是 4/3 倍（1 + 1/4 + 1/16 …），只有颜色有 mip。
+            if (useMips) per += oneSample / 3L;
             rtBytes[texture] = per;
             rtLiveCount++;
             rtLiveBytes += per;

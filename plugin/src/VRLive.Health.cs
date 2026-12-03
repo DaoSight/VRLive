@@ -96,6 +96,43 @@ namespace VrLive
         const int NAT_PRESENT = 3;
         // 红：缺 dll
         const int NAT_MISSING = 4;
+        // 橙：端口通了、HELLO 也回了，但它报的 api 号跟这份脚本要求的不一样 ——
+        // 用户手里是旧版（或试验版）的 dll。**不能标绿**：接口对不上时，
+        // 最可能的后果不是「少个功能」，而是喂帧/FEEDS 这类命令被当成未知命令，
+        // 录制悄悄出空文件。宁可让用户先更新 dll。
+        const int NAT_STALE = 5;
+        // 橙：8899 通了、api 也对，但原生说 **nvenc=0** —— 这台机器没有 NVIDIA
+        // 那套编码 API（A 卡 / 纯核显）。文件全对、程序也跑着，就是编不了。
+        // 这一档必须单独存在：报「OK」然后点开始等来一句 LoadLibrary 失败，
+        // 是把用户往排查方向带（他会以为 dll 放错了地方）。
+        const int NAT_NOGPU = 6;
+
+        // 原生层接口版本。**必须与 VRLiveNative.cpp 的 VRLIVE_API_VER 相同。**
+        //
+        // 它不是 HELLO 里的 version=101 —— 那是协议版本，永远不变，判不了新旧
+        // （HARD_RULES 68：新旧只能靠能力探测）。这个数字专门回答一个问题：
+        // 「这份 C++ 和这份 C# 是不是同一次发的」。改命令集、改回包格式、
+        // 改某个命令的语义，两边一起 +1。
+        //
+        // 单一真相放在这里（托管侧）：C++ 那边只有一行 #define，照着这里抄。
+        const int NATIVE_API_VER = 108;
+
+        // 试验版（VRLiveExperimental）的原生层号。**故意跟正式版不同号**：
+        // 它多一条 NR 命令、默认开着 DLSS-NR，混装到正式版脚本上会把录制拖到个位数 fps。
+        // 只用来在建议行里点名「你装的是试验版那份」，不是一个需要维护的协议版本。
+        const int NATIVE_API_VER_EXP = 109;
+
+        // ---- 界面上给用户看的东西：发行包全名，不是 api 号 ----
+        //
+        // api 号是给机器比的（105 / 108 / 109 这种），对用户毫无意义 —— 他手上只有
+        // 一个解压出来的 zip，面板上写「105/108」他没法对应到任何下载链接。
+        // 所以界面一个数字都不显示，只说「更新到 VRLive-Native-v1.4.8」。
+        //
+        // 改版本时必须跟 native/VRLiveNative.cpp 的 VRLIVE_API_VER 一起动：
+        // api 数字变了（以及发行包改名了），这里的名字也要换。
+        // 已发布的上一份是 v1.4.7，它的 HELLO 里连 api= 都没有，报不出号 ——
+        // 面板只能笼统说「版本过旧」，那是对的，我们确实无从判断它是 v1.4.5 还是 v1.4.7。
+        const string NATIVE_VER_NAME = "VRLive-Native-v1.4.8";
 
         // ProbeNative 的返回码，跟上面两套状态无关：它只回答「8899 那头是什么」。
         const int NP_OK = 0;        // 通，握手是 HELLO
@@ -158,6 +195,10 @@ namespace VrLive
         float healthNextAt;
         bool healthProbed;       // 至少出过一次结果；没结果前不锁按钮
         bool portTaken;          // 8899 被别的程序占着（不是我们的 native）
+        int healthNativeApi = -1; // HELLO 里报的 api=，-1 = 老 dll 不报
+        // HELLO 里的 nvenc=：1 = 有 NVIDIA 编码 API，0 = 没有（A 卡/核显），
+        // -1 = 老 dll 不报这个字段（那就当有处理，绝不因为探测不到就把人锁死）。
+        int healthNvEnc = -1;
         string diagNote = "";    // 诊断过程（preloader / native 日志读到了什么），进 DebugLog
 
         // preloader 崩溃检查只做一次：它要列一次根目录（约 40 个文件），
@@ -181,6 +222,13 @@ namespace VrLive
 
         // 按钮该不该灰。
         // 还没探测出结果一律放行 —— 结果没出来就把按钮锁上，用户只会觉得插件坏了。
+        //
+        // NAT_STALE（版本不符）**也锁**。2026-12-03 改的口径：全绿才允许开工。
+        // 之前放行是因为推流走老命令 FEED、旧 dll 照样能推，但那条「只锁一半」的
+        // 折中在界面上没法表达 —— 用户看到的是橙字、按钮却是亮的，点下去到底行不行
+        // 只能靠试。而存文件那条路更糟：FEEDS 会被旧 dll 当未知命令回 ERR 100，
+        // C# 不检查返回值，HUD 的送帧数照涨，录完是个空文件 —— 三十分钟后才发现。
+        // 现在一律锁，理由写在建议行里，用户照着换 dll 就好。
         bool HealthBlocksStart()
         {
             if (!healthProbed) return false;
@@ -260,7 +308,13 @@ namespace VrLive
                 // bootstrap、bootstrap 加载了 native。此时**一个文件都不用查** ——
                 // 正常启动走的就是这条路，所以正常启动永远不碰文件系统。
                 bepState = BEP_OK;
-                natState = NAT_OK;
+                // 但「加载起来了」不等于「是和这份脚本配套的那份」。api 号对不上
+                // 就不给绿 —— 见 NAT_STALE 的注释。
+                // api 对得上还要再看一眼显卡：nvenc=0 说明这台机器根本没有
+                // NVIDIA 的编码 API，文件全对也没用（见 NAT_NOGPU）。
+                if (healthNativeApi != NATIVE_API_VER) natState = NAT_STALE;
+                else if (healthNvEnc == 0) natState = NAT_NOGPU;
+                else natState = NAT_OK;
                 portTaken = false;
             }
             else
@@ -285,7 +339,10 @@ namespace VrLive
                 + (diagNote.Length > 0 ? "  [" + diagNote + "]" : ""));
 
             // 通了就不用再探；没通就把 6 次机会用完好让用户早点看到红字。
-            if (natState == NAT_OK) healthProbes = HEALTH_MAX_PROBES;
+            // 版本陈旧也一样：同一个进程里，dll 不会自己变新。
+            // 没有 NVENC 更是一样：显卡不会在运行中变成 N 卡。
+            if (natState == NAT_OK || natState == NAT_STALE || natState == NAT_NOGPU)
+                healthProbes = HEALTH_MAX_PROBES;
 
             UpdateStreamButton();
         }
@@ -303,6 +360,8 @@ namespace VrLive
         static string NatName(int s)
         {
             if (s == NAT_OK) return "OK";
+            if (s == NAT_STALE) return "stale";
+            if (s == NAT_NOGPU) return "no-nvenc";
             if (s == NAT_LOADED) return "loaded";
             if (s == NAT_PRESENT) return "present";
             if (s == NAT_MISSING) return "missing";
@@ -373,11 +432,42 @@ namespace VrLive
 
         string NatStateText()
         {
+            // 没有 NVENC：dll 和 BepInEx 都好好的，缺的是显卡。这话必须写在
+            // Native DLL 这一行 —— 用户看到的是「这一层不通」，而「不通」的原因
+            // 就是这条路根本长不到 A 卡上。建议行再补一句为什么。
+            if (natState == NAT_NOGPU) return T("需要 NVIDIA 显卡");
             if (natState == NAT_LOADED) return T("已加载");
             if (natState == NAT_PRESENT) return T("文件存在");
             if (natState == NAT_MISSING) return T("文件缺失");
+            // 版本不符时状态行只说**原因**，不说数字：api 号用户对不上任何下载链接。
+            // 「具体装哪一份」由下面的 NativeVerHint 出全名。
+            // 老 dll 的 HELLO 里根本没有 api=，报不出号 —— 那也是陈旧，
+            // 只是没法告诉用户「你是 v1.4.7 还是更早」。
+            if (natState == NAT_STALE)
+            {
+                if (healthNativeApi == NATIVE_API_VER_EXP) return T("试验版");
+                if (healthNativeApi < 0 || healthNativeApi < NATIVE_API_VER) return T("版本过旧");
+                return T("版本过新");
+            }
             if (natState == NAT_OK) return "OK";
             return "?";
+        }
+
+        // 版本不符时到底该装哪一份 —— 只写「版本不符」等于让用户自己猜，而两套 dll
+        // 长得一模一样、只差在文件大小。这里必须给出**能对应到下载文件的全名**。
+        //
+        // 动词按情况分开（更新到 / 换成 / 换回），因为动作不同：
+        //   旧版（含不报 api 的 v1.4.7 及更早）→ 更新到新版
+        //   试验版原生层                       → 换成正式版（同时装过两套时最常见）
+        //   比脚本新的未知版本                  → 换回配套那份
+        // 原因已经在状态行写了（版本过旧 / 试验版 / 版本过新），这里不重复。
+        string NativeVerHint()
+        {
+            if (healthNativeApi == NATIVE_API_VER_EXP)
+                return T("换成") + " " + NATIVE_VER_NAME;
+            if (healthNativeApi > NATIVE_API_VER)
+                return T("换回") + " " + NATIVE_VER_NAME;
+            return T("更新到") + " " + NATIVE_VER_NAME;
         }
 
         // 建议只有一个判断顺序：先把 BepInEx 修好，再谈 dll，最后才是重启。
@@ -414,6 +504,12 @@ namespace VrLive
             if (bepState == BEP_OK)
             {
                 // 8899 回 HELLO 是唯一 100% 的正面证据，其它什么都不用看。
+                // 版本不符时要说清装哪一份，不能只报「不符」—— 见 NativeVerHint。
+                if (natState == NAT_STALE) return CLR_WARN + NativeVerHint() + CLR_END;
+                // 没有 NVENC：不是装错了东西，是这台机器编不了。写清楚原因，
+                // 否则用户会去重装 BepInEx、重拷 dll，折腾一整晚。
+                if (natState == NAT_NOGPU)
+                    return CLR_WARN + T("需要 NVIDIA 显卡（插件用 NVENC 编码，A 卡和核显不支持）") + CLR_END;
                 if (natState == NAT_OK) return CLR_OK + T("准备就绪") + CLR_END;
                 // 日志说它加载过、端口却不回话 —— 控制线程没起来 / 被别的东西顶了。
                 return CLR_WARN + T("原生层启动失败，请重启 VaM") + CLR_END;
@@ -432,8 +528,10 @@ namespace VrLive
                 // 审核判违规（插件投放可执行文件），现在连 zip 里的 bat 也不要了：
                 // 包内目录直接按 BepInEx 布局排好，解压、复制、重启，三步全是
                 // 用户自己的动作，我们不交付任何可执行脚本。
-                return CLR_WARN + T("解压 VRLive-Native.zip，把里面的内容复制到 BepInEx\\ 里")
-                    + CLR_END;
+                // 包名带版本号（下载页上就是 VRLive-Native-v1.4.8.zip 这个文件名），
+                // 所以用常量拼，不写死在 Loc 表里 —— 否则每次发版都要改一条翻译。
+                return CLR_WARN + T("解压") + " " + NATIVE_VER_NAME + ".zip"
+                    + T("，把里面的内容复制到 BepInEx\\ 里") + CLR_END;
             }
 
             // 文件都在、preloader 也没崩，端口就是不通 —— 只能先重启试。
@@ -785,6 +883,9 @@ namespace VrLive
         // 只连一次、读一行 HELLO 就走。原生层的控制线程是**串行**的
         // （ServeClient 返回后才 accept 下一个），所以这个探测只能在空闲时做；
         // 探测完立刻关，原生层那边 ServeClient 读到断开就回到 accept。
+        //
+        // 顺手把 HELLO 里的 api= 抠出来：这一行是唯一一次「不用额外发包就能
+        // 问到版本」的机会。老 dll 没有这个字段，抠不到就留 -1，按陈旧处理。
         int ProbeNative()
         {
             TcpClient c = new TcpClient();
@@ -801,7 +902,13 @@ namespace VrLive
                 NetworkStream ns = c.GetStream();
                 string line = ReadLineShort(ns);
                 if (line == null) return NP_REFUSED;
-                return line.StartsWith("HELLO") ? NP_OK : NP_FOREIGN;
+                if (!line.StartsWith("HELLO")) return NP_FOREIGN;
+
+                healthNativeApi = ParseIntField(line, "api=", -1);
+                // nvenc=0 表示这台机器没有 NVIDIA 的编码 API。老 dll 不报这个字段，
+                // 抠不到就留 -1 —— 按「有」处理，绝不能因为探测不到就把能用的机器锁死。
+                healthNvEnc = ParseIntField(line, "nvenc=", -1);
+                return NP_OK;
             }
             catch (Exception)
             {
@@ -815,11 +922,28 @@ namespace VrLive
             }
         }
 
-        // 只读握手那一行，最多 64 字节。ReadByte 会遵守 ReceiveTimeout，
+        // 从 "HELLO VRLiveNative version=101 api=108 nvenc=1" 里抠某个 key 后面的数字。
+        // 取不到返回 dflt —— 老 dll 没有 api= / nvenc=，那正是「不知道」的证据，
+        // 调用方分别按「陈旧」和「有」处理。
+        static int ParseIntField(string hello, string key, int dflt)
+        {
+            int at = hello.IndexOf(key, StringComparison.Ordinal);
+            if (at < 0) return dflt;
+            at += key.Length;
+            int end = at;
+            while (end < hello.Length && hello[end] >= '0' && hello[end] <= '9') end++;
+            if (end == at) return dflt;
+            int v;
+            return int.TryParse(hello.Substring(at, end - at), out v) ? v : dflt;
+        }
+
+        // 只读握手那一行，最多 128 字节。ReadByte 会遵守 ReceiveTimeout，
         // 到点抛异常 —— 由外层 catch 收拾，不在这里死等。
+        // 128 而不是 64：HELLO 现在带两个字段（api= / nvenc=）已经 48 字节，
+        // 再往里加字段时 64 会在字段中间静默截断，抠出来的就是个错值。
         static string ReadLineShort(NetworkStream ns)
         {
-            byte[] buf = new byte[64];
+            byte[] buf = new byte[128];
             int n = 0;
             while (n < buf.Length)
             {
