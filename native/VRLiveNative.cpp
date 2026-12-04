@@ -77,7 +77,10 @@ static void VrlHiResTimer()
 // `Native DLL:` 那一行能不能标绿。
 //
 // 108：加 FEEDS（同步喂帧，存文件逐帧录制）与 HELLO 的 api= 字段。
-#define VRLIVE_API_VER 108
+// 109：FEEDS 语义改成「投递即返回」，新增 FEEDW（覆盖某一格之前等它上一次
+//      编完）。目的是让 3D 引擎和编码器并行，而不是串行 —— 108 上 8K 存文件
+//      只有 18 fps，其中 35 ms 是 GPU 在空等编码。
+#define VRLIVE_API_VER 109
 
 // ---------------------------------------------------------------- 全局状态
 
@@ -1366,19 +1369,34 @@ struct VrlStream
     ID3D11Texture2D*      ownSrcTex[2];
     NV_ENC_REGISTERED_PTR regSrc[2];
     volatile LONG64       srcPtr[2];
-    volatile LONG         feedSlot;       // -1 = 没有可编的帧
 
     HANDLE        feedEvt;
-    // 同步喂帧用：编码线程每编完一帧 Set 一次，FEED 在投递后等它。
-    // 打开这个的后果是渲染线程被编码速度拖住 —— 存文件时这正是我们要的
-    // （一帧都不丢，游戏时间跟着编码节奏走），推流时绝对不能开。
-    HANDLE        encDoneEvt;
-    volatile LONG syncFeed;
+
+    // ---- 两格流水线（2026-12-04）-----------------------------------------
+    //
+    // 上一版是「投递后等编完」（encDoneEvt）。能保证一帧不丢，但把 GPU 的
+    // 两套引擎串起来了：主线程在 Update 里等编码，等的时候本帧的渲染命令
+    // 还没提交，3D 引擎空转。实测 8K 存文件 enc 35.3 ms / 18.0 fps，帧时间
+    // 55.5 ms —— 那 35 ms 里 GPU 的 3D 部分完全闲着（用户看到「3D 占用连
+    // 一半都跑不满」）。而编码器是独立硬件，本该和 3D 并行。
+    //
+    // 现在改成：**换格之前**才等这一格上一次的编码结束（FEEDW），投递
+    // （FEEDS）立刻返回。两格轮转，等于深度 2 的流水线：
+    //   编第 N 帧的同时，主线程已经把第 N+1 帧渲完、搬进另一格。
+    // 帧时间从「编码 + 渲染」变成「max(编码, 渲染)」。
+    //
+    // 有序性靠队列：投递顺序 = 编码顺序，绝不能按格号排序（两格是交替用的，
+    // 按格号排会把帧序搅乱，成片里画面会来回跳）。
+    HANDLE        slotDone[2];        // 每格一个：这格的编码结束（自动复位）
+    volatile LONG slotBusy[2];        // 这格正被编码线程读着，不能覆盖
+    CRITICAL_SECTION qLock;           // 只保护下面四个字段，持锁时间是几条指令
+    volatile LONG qInit;
+    int           qSlot[4];           // 环形队列，容量 4（只有 2 格，够用）
+    int           qHead, qTail;
     HANDLE        thread;
     volatile bool running;
     int           writeIdx;
     volatile LONG64 feedL;
-    volatile LONG  newFrame;
     unsigned      dropped;
     unsigned      fedFrames;
     unsigned      throttled;          // 被帧率闸门挡掉的帧（渲染 44fps、只发 30fps）
@@ -2776,18 +2794,24 @@ static void VrlStreamClose()
     // 先停编码线程，再动它的资源
     if (g_st.thread)
     {
+        // 编码线程的循环是「队列空 且 running=false」才退出，所以这里只要
+        // 踢它一下，剩下的帧会被它编完再走（STOP 之前已经 drain 过一次）。
         g_st.running = false;
-        g_st.syncFeed = 0;
         if (g_st.feedEvt) SetEvent(g_st.feedEvt);
-        // 同步喂帧时 FEED 正卡在 encDoneEvt 上，线程停了就没人 Set 了 —— 必须
-        // 在这里补一次，否则那个 Wait 要等到超时才返回。
-        if (g_st.encDoneEvt) SetEvent(g_st.encDoneEvt);
         WaitForSingleObject(g_st.thread, 3000);
         CloseHandle(g_st.thread);
         g_st.thread = nullptr;
     }
     if (g_st.feedEvt) { CloseHandle(g_st.feedEvt); g_st.feedEvt = nullptr; }
-    if (g_st.encDoneEvt) { CloseHandle(g_st.encDoneEvt); g_st.encDoneEvt = nullptr; }
+    for (int i = 0; i < 2; i++)
+    {
+        if (g_st.slotDone[i]) { CloseHandle(g_st.slotDone[i]); g_st.slotDone[i] = nullptr; }
+    }
+    if (g_st.qInit)
+    {
+        DeleteCriticalSection(&g_st.qLock);
+        g_st.qInit = 0;
+    }
 
     // 帧通道：线程已停，再关 socket 和缓冲
     if (g_st.frameListen && g_st.frameListen != INVALID_SOCKET)
@@ -2861,8 +2885,6 @@ static void VrlStreamClose()
     }
     g_st.sharedW = 0;
     g_st.sharedH = 0;
-
-    g_st.feedSlot = -1;
 
     if (g_st.session && g_st.nv.nvEncDestroyEncoder)
         g_st.nv.nvEncDestroyEncoder(g_st.session);
@@ -3363,16 +3385,25 @@ static int VrlStreamStart(int w, int h, int mbps, int mode, int codec, int fps, 
         return -11;
     }
 
-    // 自动复位、初始无信号。与 feedEvt 严格配对：FEED 投递一次 = Wait 一次，
-    // 编码线程取一帧 = Set 一次。这样「等到的是自己这一帧」而不是上一帧。
-    g_st.encDoneEvt = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-    if (!g_st.encDoneEvt)
+    // 自动复位、初始无信号。每格一个：投递方在覆盖这一格之前等它，
+    // 编码线程编完这一格 Set 它。两格互不干扰，所以「编 A 的同时用 B」
+    // 不会被对方的信号串台（上一版用同一个 encDoneEvt，一旦有残留信号，
+    // 等待会提前返回，同步等于没开）。
+    for (int i = 0; i < 2; i++)
     {
-        sprintf_s(out, cap, "CreateEvent(encDone) failed err=%lu", GetLastError());
-        VrlStreamClose();
-        return -11;
+        g_st.slotDone[i] = CreateEvent(nullptr, FALSE, TRUE, nullptr);   // 初始有信号 = 空着
+        if (!g_st.slotDone[i])
+        {
+            sprintf_s(out, cap, "CreateEvent(slotDone%d) failed err=%lu", i, GetLastError());
+            VrlStreamClose();
+            return -11;
+        }
+        g_st.slotBusy[i] = 0;
     }
-    g_st.syncFeed = 0;
+    InitializeCriticalSection(&g_st.qLock);
+    g_st.qInit = 1;
+    g_st.qHead = 0;
+    g_st.qTail = 0;
 
     // 独立编码线程。它只调 NVENC 会话函数（EncodePicture / LockBitstream），
     // **一次都不碰 D3D 上下文**，所以和 Unity 的渲染线程没有互等可言。
@@ -3529,6 +3560,131 @@ static int VrlStreamSend(unsigned long long ptr, char* out, int cap)
     return VrlEncodeOne(g_st.reg[0], out, cap);
 }
 
+// 投递队列：两条线程，一条只 push（8899 的命令线程），一条只 pop（编码线程）。
+//
+// 为什么必须是有序队列、不能像以前那样只存一个「当前槽号」：
+// 两格是交替用的（0,1,0,1…）。如果编码线程按格号挑，或者邮箱被新帧覆盖，
+// 帧序就会乱 —— 成片里画面来回跳。队列保证「投递顺序 = 编码顺序」。
+//
+// 锁的范围只有几条赋值。**绝不能把等编码（WaitForSingleObject）放进锁里**：
+// 那会变成「生产者持锁等消费者，消费者等锁取帧」，必死。
+static void VrlFeedPush(int slot)
+{
+    if (!g_st.qInit) return;
+    EnterCriticalSection(&g_st.qLock);
+    if (g_st.qTail - g_st.qHead >= 4)
+    {
+        // 理论上到不了这里（只有 2 格）。真到了就丢最老的一格，
+        // 保住最新帧 —— 实时流的正确取舍。
+        g_st.qHead++;
+        g_st.dropped++;
+    }
+    g_st.qSlot[g_st.qTail & 3] = slot;
+    g_st.qTail++;
+    LeaveCriticalSection(&g_st.qLock);
+    if (g_st.feedEvt) SetEvent(g_st.feedEvt);
+}
+
+// 取一帧，同时把这一格标成「正在读」。**必须和出队在同一把锁里**：
+// 分两步做（先出队、再置 busy）中间有一个微秒级的窗口，那时这一格既不在
+// 队列里、busy 又是 0，FEEDW 会误判成「空着」直接放行，把正在编的帧盖掉。
+static int VrlFeedPopBusy()
+{
+    if (!g_st.qInit) return -1;
+    int slot = -1;
+    EnterCriticalSection(&g_st.qLock);
+    if (g_st.qHead != g_st.qTail)
+    {
+        slot = g_st.qSlot[g_st.qHead & 3];
+        g_st.qHead++;
+        if (slot >= 0 && slot <= 1) InterlockedExchange(&g_st.slotBusy[slot], 1);
+    }
+    LeaveCriticalSection(&g_st.qLock);
+    return slot;
+}
+
+// 这一格是否「在飞」（已排队或正在编）。判定和 VrlFeedPopBusy 用同一把锁，
+// 所以两者之间没有可插入的窗口。
+static bool VrlFeedSlotInUse(int slot)
+{
+    if (!g_st.qInit) return false;
+    bool inUse = false;
+    EnterCriticalSection(&g_st.qLock);
+    if (InterlockedCompareExchange(&g_st.slotBusy[slot], 0, 0) != 0) inUse = true;
+    else
+    {
+        for (int i = g_st.qHead; i < g_st.qTail; i++)
+            if (g_st.qSlot[i & 3] == slot) { inUse = true; break; }
+    }
+    LeaveCriticalSection(&g_st.qLock);
+    return inUse;
+}
+
+static int VrlFeedPending()
+{
+    if (!g_st.qInit) return -1;
+    EnterCriticalSection(&g_st.qLock);
+    int n = g_st.qTail - g_st.qHead;
+    LeaveCriticalSection(&g_st.qLock);
+    return n;
+}
+
+// 等这一格上一次的编码结束（= 现在可以安全覆盖它了）。
+// 返回 0 = 可以写，-1 = 超时（编码器卡住或会话被回收）。
+//
+// 判据必须是「**没排队 且 没在编**」，不能只看 slotBusy：帧刚 push 进队列、
+// 编码线程还没轮到它的时候 busy 仍是 0，那时放行等于覆盖一个还没编的帧 ——
+// 那一帧编出来会是后一帧的内容，成片里出现重复帧和跳帧。
+static int VrlFeedWaitSlot(int slot)
+{
+    if (slot < 0 || slot > 1) return -1;
+    if (!g_st.slotDone[slot]) return -1;
+
+    DWORD t0 = GetTickCount();
+    for (;;)
+    {
+        bool inUse = VrlFeedSlotInUse(slot);
+        if (!inUse)
+        {
+            // 空着。把可能残留的信号吃掉（初始就是有信号的），保证下一次
+            // 等待等的是新的一轮，而不是被上一次的 SetEvent 骗过去。
+            WaitForSingleObject(g_st.slotDone[slot], 0);
+            return 0;
+        }
+        DWORD spent = GetTickCount() - t0;
+        if (spent >= 30000)
+        {
+            Log("FEEDW: 等 slot%d 空出来超时 30s", slot);
+            return -1;
+        }
+        DWORD left = 30000 - spent;
+        WaitForSingleObject(g_st.slotDone[slot], left > 50 ? 50 : left);
+    }
+}
+
+// STOP 之前把队里剩的帧编完。不然最后 1~2 帧被扔，成片比 fed 记的少。
+static void VrlFeedDrain()
+{
+    if (!g_st.thread || !g_st.qInit) return;
+    DWORD t0 = GetTickCount();
+    for (;;)
+    {
+        bool busy;
+        EnterCriticalSection(&g_st.qLock);
+        busy = (g_st.qHead != g_st.qTail);
+        LeaveCriticalSection(&g_st.qLock);
+        if (!busy && InterlockedCompareExchange(&g_st.slotBusy[0], 0, 0) == 0
+                  && InterlockedCompareExchange(&g_st.slotBusy[1], 0, 0) == 0)
+            break;
+        if (GetTickCount() - t0 > 10000)
+        {
+            Log("drain: 10s 还没排空，放弃（剩 %d 帧）", VrlFeedPending());
+            break;
+        }
+        Sleep(1);
+    }
+}
+
 // 独立编码线程。只做三件事：等事件、取槽号、调 VrlEncodeOne。
 //
 // 关键：它**一次都不碰 D3D 立即上下文**。之前查到的「跨线程必冻」只对
@@ -3537,19 +3693,27 @@ static int VrlStreamSend(unsigned long long ptr, char* out, int cap)
 // Unity 的渲染线程互等。C# 侧也就不需要每帧回读或中转像素。
 static DWORD WINAPI VrlEncThread(LPVOID)
 {
-    while (g_st.running)
+    // 退出条件是「队列空 且 不再收帧」，不是「不再收帧」就立刻走 ——
+    // 否则 STOP 那一刻还在队里的 1~2 帧会被扔掉，成片少 1~2 帧，
+    // 而 .info 里记的 frames 是投递数，时长就对不上了。
+    for (;;)
     {
         WaitForSingleObject(g_st.feedEvt, 100);
-        if (!g_st.running) break;
-        if (InterlockedExchange(&g_st.newFrame, 0) == 0) continue;
 
-        int slot = (int)InterlockedCompareExchange(&g_st.feedSlot, -1, -1);
-        if (slot < 0 || slot > 1 || !g_st.regSrc[slot])
+        int slot = VrlFeedPopBusy();
+        if (slot < 0)
+        {
+            if (!g_st.running) break;
+            continue;
+        }
+        if (slot > 1 || !g_st.regSrc[slot])
         {
             g_st.dropped++;
-            // 投递方可能正卡在 encDoneEvt 上等这一帧，取不出来也得放行，
-            // 否则它要白等到 30 秒超时。
-            if (g_st.encDoneEvt) SetEvent(g_st.encDoneEvt);
+            if (slot >= 0 && slot <= 1)
+            {
+                InterlockedExchange(&g_st.slotBusy[slot], 0);
+                SetEvent(g_st.slotDone[slot]);
+            }
             continue;
         }
 
@@ -3563,7 +3727,8 @@ static DWORD WINAPI VrlEncThread(LPVOID)
 
         // 编完就放行 —— 不管成功还是失败。失败了让 STAT/STOP 里的计数去暴露，
         // 在这里死等没有意义（同步喂帧的语义是「这一帧处理过了」，不是「成功了」）。
-        if (g_st.encDoneEvt) SetEvent(g_st.encDoneEvt);
+        InterlockedExchange(&g_st.slotBusy[slot], 0);
+        SetEvent(g_st.slotDone[slot]);
     }
     return 0;
 }
@@ -3666,33 +3831,35 @@ static int VrlStreamFeed(unsigned long long ptr, char* out, int cap, bool sync)
         else g_st.nextFeedSec += step;
     }
 
-    // 上一帧还没被编码线程取走 —— 用新的覆盖它（实时流丢旧帧比积压正确）
-    if (InterlockedCompareExchange(&g_st.newFrame, 0, 0) != 0)
-        g_st.dropped++;
-
-    InterlockedExchange(&g_st.feedSlot, slot);
-    InterlockedExchange(&g_st.newFrame, 1);
-    g_st.fedFrames++;
-    SetEvent(g_st.feedEvt);
-
-    // 同步模式：等这一帧真的编完再返回。
+    // 投递。**这里不等编码**（2026-12-04 改）。
     //
-    // 这一句就是「逐帧录制」的全部 —— 调用方（C# 的渲染线程）被卡在这里，
-    // Unity 推进不到下一帧，Time.captureFramerate 下的游戏时间也跟着停住。
-    // 于是 fed 与 encoded 一一对应，一帧都不丢。
+    // 上一版在这里 WaitForSingleObject 等这一帧编完，一行代码把 GPU 的两套
+    // 引擎串成了串行：主线程在 Update 里等编码期间，本帧的渲染命令还没提交，
+    // 3D 引擎空转。实测 8K：enc 35.3 ms、18.0 fps（55.5 ms/帧），而 35 ms 里
+    // GPU 的 3D 部分是闲着的。现在「等」挪到了 C# 覆盖这一格之前（FEEDW），
+    // 编 A 的同时主线程已经在渲下一帧，帧时间变成 max(编码, 渲染)。
     //
-    // 超时是给「编码器炸了 / 会话被回收」留的逃生口：真到那一步宁可退回异步
-    // （丢帧但画能出），也不能让 VaM 永久冻在 Wait 上。
+    // 顺序仍然是一帧不丢：队列保证投递顺序 = 编码顺序；C# 在覆盖某一格之前
+    // 必须等这一格上一轮编完，所以不会被覆盖掉还在读的纹理。
     if (sync)
     {
-        g_st.syncFeed = 1;
-        DWORD w = WaitForSingleObject(g_st.encDoneEvt, 30000);
-        if (w != WAIT_OBJECT_0)
+        VrlFeedPush(slot);
+    }
+    else
+    {
+        // 异步（推流）：这一格正在被编码线程读，或者已经排在队里 —— 这一帧
+        // 丢掉。**不能覆盖正在读的纹理**，否则编码器读到一半像素被改写，
+        // 成片里会出现半帧撕裂。实时流丢帧无所谓，撕裂很难看。
+        if (VrlFeedSlotInUse(slot))
         {
-            InterlockedExchange(&g_st.syncFeed, 0);
-            Log("FEEDS: 等编码超时 30s，本帧起退回丢帧模式");
+            g_st.dropped++;
+        }
+        else
+        {
+            VrlFeedPush(slot);
         }
     }
+    g_st.fedFrames++;
 
     sprintf_s(out, cap, "%u %u", g_st.fedFrames, g_st.dropped);
     return 0;
@@ -4326,6 +4493,11 @@ static int VrlStreamStop(char* out, int cap)
         sprintf_s(out, cap, "stream not started");
         return -1;
     }
+
+    // 先把队里剩的帧编完再统计。流水线深度是 2，STOP 那一刻最多还有 2 帧
+    // 在途 —— 不排空的话成片比 fed 记的少 1~2 帧，容器时长和音频对不上。
+    VrlFeedDrain();
+
     unsigned n = g_st.frames;
     unsigned fed = g_st.fedFrames;
     unsigned drop = g_st.dropped;
@@ -4948,12 +5120,27 @@ static void ServeClient(SOCKET client)
             if (rc != 0) Log("FEED rc=%d %s", rc, msg);
             // 前 8 帧逐帧记账：能立刻分出「C# 那边停了」还是「编码器卡住了」
             else if (g_st.fedFrames <= 8)
-                Log("FEED#%u slot=%d", g_st.fedFrames, (int)g_st.feedSlot);
+                Log("FEED#%u queued=%d", g_st.fedFrames, VrlFeedPending());
+        }
+        else if (_strnicmp(line, "FEEDW ", 6) == 0)
+        {
+            // 「这一格可以覆盖了吗」。C# 在 Graphics.CopyTexture **之前**调它，
+            // 拿到 SLOTOK 才写那一格 —— 这是两格流水线不撕裂、又不串行的关键：
+            // 只有真要覆盖的那一格还被编码器读着时才等，其余时间立刻返回。
+            int slot = -1;
+            if (sscanf_s(line + 6, "%d", &slot) != 1)
+            {
+                SendLine(client, "ERR 102 FEEDW <slot>");
+                continue;
+            }
+            int rc = VrlFeedWaitSlot(slot);
+            if (rc == 0) SendLine(client, "SLOTOK %d", slot);
+            else SendLine(client, "ERR %d slot %d wait timeout", rc, slot);
         }
         else if (_strnicmp(line, "FEEDS ", 6) == 0)
         {
-            // 同步喂帧：投递后等编完再回 FEDOK。C# 那侧因此被卡住 —— 这就是
-            // 「逐帧录制」，一帧不丢，代价是渲染速度被编码速度锁死。
+            // 同步喂帧：**投递即返回**，不再等编完（2026-12-04 改，见
+            // VrlStreamFeed 里的说明）。等编码的责任挪到了下一帧的 FEEDW。
             unsigned long long pl = 0;
             if (sscanf_s(line + 6, "%llx", &pl) != 1)
             {

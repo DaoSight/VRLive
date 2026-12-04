@@ -491,6 +491,9 @@ namespace VrLive
                         // 同步喂帧：原生要等这一帧真的编完才回 FEDOK，8K 一帧
                         // 几百毫秒是常态，4 秒的默认超时会把正常慢帧误判成通道坏了。
                         else if (request.StartsWith("FEEDS")) lineMs = 30000;
+                        // FEEDW 就是「等这一格空出来」，编码比渲染慢时它会一直
+                        // 等到上一帧编完 —— 8K 一帧 35 ms，冷启动第一帧更久。
+                        else if (request.StartsWith("FEEDW")) lineMs = 30000;
                         // STAT 是每秒一次的采样，跑在主线程上：正常回包是微秒级，
                         // 万一不回也只该卡半秒而不是四秒 —— 四秒的卡顿会被当成
                         // 「VaM 死了」，而它只是为了给 HUD 补一个数字。
@@ -510,6 +513,9 @@ namespace VrLive
                                 || line.StartsWith("ENCOK") || line.StartsWith("STARTOK")
                                 || line.StartsWith("FRAMED") || line.StartsWith("STOPOK")
                                 || line.StartsWith("PROBEOK") || line.StartsWith("FEDOK")
+                                // FEEDW 的应答。漏了它，每帧都要白等满 4 秒超时 ——
+                                // 这个坑在 AUDIOOK / STATOK 上各踩过一次。
+                                || line.StartsWith("SLOTOK")
                                 || line.StartsWith("SRCOK") || line.StartsWith("SHAREDOK")
                                 || line.StartsWith("PREPOK")
                                 // 这两个漏了整整一天：原生明明当场就回了 AUDIOOK，

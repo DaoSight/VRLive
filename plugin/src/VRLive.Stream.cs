@@ -46,8 +46,14 @@ namespace VrLive
         // 分辨率翻 4 倍，每帧需要的字节只涨 3 倍。
         //
         // 注意 bpp 是「每帧」的量，乘上的是输出帧率（播放帧率），不是渲染帧率。
-        // 渲染掉到 18fps 而输出标称 36fps 时，帧少了但每帧还是那么多比特 ——
-        // 文件变小、单帧画质不变，这才是对的。
+        //
+        // 但这个「每帧」只在**按 QP 编码**时才是守恒的（存文件那条路）：渲染掉到
+        // 18fps 而标称 60fps 时，帧少了，每帧还是那么多比特 → 文件变小、单帧画质不变。
+        //
+        // **推流走 CBR，这条不成立**：CBR 按「每秒多少比特」花，帧少了编码器会把
+        // 省下的额度压进剩下的帧（降 QP），总码率照样贴着目标走，变的是单帧画质。
+        // 所以判「额度用掉几成」只能拿墙钟码率比目标，不能拿每帧字节比每帧额度 ——
+        // 拿每帧算会在掉帧时反过来报「超出设定」，见 ReportActualBitrate。
         const float BITRATE_BPP_AT_REF = 0.220f;
         const float BITRATE_BPP_EXPONENT = 0.2f;
         const float BITRATE_REF_MEGAPIX = 3840f * 1920f / 1000000f;   // 7.3728
@@ -477,19 +483,47 @@ namespace VrLive
             // 见 VRLive.Shot.cs。
             ShotTick();
 
-            // 搬进 typed 纹理（GPU 内拷贝，走 Unity 自己的渲染线程）。
-            // 两张交替：编码器编 A 的时候这张写 B。
             int s = feedSlot;
             feedSlot = s ^ 1;
             if (feedTex[s] == null || feedPtr[s] == 0)
                 return;
+
+            // 存文件 = 逐帧录制。推流必须实时，仍走 FEED（只写不读）。
+            //
+            // 实测：编码器跟不上的时候（8K 高码率、或叠加了任何逐帧后处理），
+            // 异步喂帧 820 帧里丢了 769 帧，成片只剩 49 帧 / 0.8 秒，音频却有
+            // 13.7 秒 —— 音画长度差十几倍。所以存文件必须保证一帧不丢。
+            //
+            // 但「不丢」不等于「串行」。2026-12-04 改成两格流水线：
+            //   ① 覆盖这一格之前，先问原生「这一格空了没」（FEEDW）。
+            //      两格交替，多数时候问的这一刻另一格正在编，所以立刻返回；
+            //      只有编码比渲染慢、轮到覆盖还在读的那一格时才真的等。
+            //   ② CopyTexture 把双眼 SBS 搬进这一格。
+            //   ③ FEEDS 投递，**立刻返回**，不再等编完。
+            // 于是「编第 N 帧」和「渲第 N+1 帧」并行。上一版是投完就等，
+            // 主线程等的时候本帧渲染命令还没提交，3D 引擎整段空转 ——
+            // 实测 8K 存文件 enc 35.3 ms / 18.0 fps，55.5 ms 里有 35 ms
+            // GPU 的 3D 部分是闲的（面板上「推」的耗时几乎等于帧时间）。
+            bool syncFeed = !streamHttp;
+            if (tr) StreamTrace("push#" + streamTraceN + (syncFeed ? " 2.feedw" : " 2.copy"));
+            try
+            {
+                if (syncFeed) NativeCommand("FEEDW " + s, 1, true);
+            }
+            catch (Exception e)
+            {
+                SilentErr("VRLive: 相机中断（等编码缓冲）- " + e.Message);
+                StreamAbort(T("喂帧通道异常"));
+                return;
+            }
+
             try
             {
                 Graphics.CopyTexture(equirectSbs, feedTex[s]);
                 // 把命令推给驱动，给编码线程留一个执行窗口。只提交不等待，
                 // 不会卡帧。
                 GL.Flush();
-                if (tr) StreamTrace("push#" + streamTraceN + " 2.copied slot=" + s);
+                if (tr) StreamTrace("push#" + streamTraceN + " 3.copied slot=" + s);
             }
             catch (Exception e)
             {
@@ -498,22 +532,14 @@ namespace VrLive
                 return;
             }
 
-            // 存文件 = 逐帧录制：发 FEEDS，原生等这一帧真的编完才回 FEDOK，于是
-            // 渲染线程卡在这里，Unity 推不到下一帧，captureFramerate 下的游戏时间
-            // 也跟着停住。fed 与 encoded 一一对应，一帧都不丢。
-            //
-            // 推流必须实时，仍然走 FEED（只写不读、新帧覆盖旧帧）。
-            //
-            // 实测：编码器跟不上的时候（8K 高码率、或叠加了任何逐帧后处理），
-            // 异步喂帧 820 帧里丢了 769 帧，成片只剩 49 帧 / 0.8 秒，音频却有
-            // 13.7 秒 —— 音画长度差十几倍。异步路线录出来的根本不是那段时间的画面。
-            bool syncFeed = !streamHttp;
-            if (tr) StreamTrace("push#" + streamTraceN + (syncFeed ? " 3.feeds" : " 3.feed"));
+            if (tr) StreamTrace("push#" + streamTraceN + (syncFeed ? " 4.feeds" : " 4.feed"));
             try
             {
-                if (syncFeed) NativeCommand("FEEDS " + feedPtr[s].ToString("X"), 1);
+                // atMostOnce：FEEDS 重发一次就是同一帧投两次 —— 成片里多一帧，
+                // 音频比画面短 1/60 秒。宁可报错让 StreamAbort 收尾。
+                if (syncFeed) NativeCommand("FEEDS " + feedPtr[s].ToString("X"), 1, true);
                 else NativeSend("FEED " + feedPtr[s].ToString("X"));
-                if (tr) StreamTrace("push#" + streamTraceN + " 4.sent");
+                if (tr) StreamTrace("push#" + streamTraceN + " 5.sent");
             }
             catch (Exception e)
             {
@@ -1283,12 +1309,18 @@ namespace VrLive
             }
             else
             {
-                float budget = streamMbps / (float)Mathf.Max(1, activeStreamFps);
-                float fill = budget > 0.0001f ? mbitPerFrame / budget : 0f;
-                metric = mbitPerFrame.ToString("F2")
-                    + (IsZh ? " Mbit/帧（额度 " : " Mbit/frame (budget ")
-                    + budget.ToString("F2") + (IsZh ? "，" : ", ")
-                    + Mathf.RoundToInt(fill * 100f) + (IsZh ? "%）" : "%)");
+                // CBR 的额度是「每秒多少比特」，所以完成率只能拿**墙钟码率**比目标。
+                //
+                // 旧写法是「每帧字节 ÷ (streamMbps / 设定fps)」，帧率一旦偏离就反向
+                // 误报：实际 18.4fps、设定 30fps 时每帧自然变大（编码器把省下的帧
+                // 的额度压进剩下的帧），算出来 163%，报「超出设定（CBR 瞬时溢出）」——
+                // 而那时码率正好贴着目标，一点问题都没有。帧率高于设定时同样错，
+                // 方向相反，报「额度没花完」。
+                float fill = streamMbps > 0 ? wallMbps / streamMbps : 0f;
+                metric = wallMbps.ToString("F1") + "Mbps" + (IsZh ? " / 目标 " : " / target ")
+                    + streamMbps + "Mbps（" + Mathf.RoundToInt(fill * 100f) + (IsZh ? "%）" : "%)")
+                    + (IsZh ? "・" : " · ")
+                    + mbitPerFrame.ToString("F2") + (IsZh ? " Mbit/帧" : " Mbit/frame");
                 verdict = fill < 0.7f
                     ? T("额度没花完，再往上设也没用")
                     : (fill > 1.15f ? T("超出设定（CBR 瞬时溢出）") : T("与设定基本一致"));

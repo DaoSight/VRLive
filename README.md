@@ -20,11 +20,11 @@ Eosin's original code is still in the plugin, together with **MacGruber**'s Esse
 
 Three ways in. Pick one:
 
-**All at once** — extract `Release/v1.4.7.zip` into the VaM root folder (the one containing
+**All at once** — extract `Release/v1.5.0.zip` into the VaM root folder (the one containing
 `VaM.exe`). Paths inside the archive are relative to the root, so the two DLLs, the plugin
 and the mp4 conversion batch file all land in place — nothing to move by hand.
 
-**Plugin only, from the Hub** — drop `DaoSight.VRLive.11.var` into `AddonPackages`. The
+**Plugin only, from the Hub** — drop `DaoSight.VRLive.12.var` into `AddonPackages`. The
 `.var` carries the C# half and nothing else; the native layer is a second download, below.
 
 **From source** — see *Building* at the bottom.
@@ -359,8 +359,8 @@ bootstrap/   loader source; build output = <VaM>\BepInEx\plugins\VRLiveBootstrap
 dist/        prebuilt versions of both DLLs; source of VRLive-Native-*.zip
 docs/        native layer design notes (the NVENC zero-copy detour)
 tools/       batch files to convert .h265 / .h264 to mp4; see tools/readme.txt
-Release/     v1.4.7.zip (extract into the VaM root), DaoSight.VRLive.11.var (Hub),
-             VRLive-Native-v1.4.7.zip (native layer only)
+Release/     v1.5.0.zip (extract into the VaM root), DaoSight.VRLive.12.var (Hub),
+             VRLive-Native-v1.5.0.zip (native layer only)
 ```
 
 `plugin/` is the copy VaM loads; `native/` and `bootstrap/` only exist to get the native layer
@@ -391,13 +391,13 @@ scene loads, so edit, save, reload the scene. That's also why there's no `.cspro
 it only exists for IDE completion, and its `HintPath` is a relative path written for the
 `Custom/Scripts/VRLive` location. Move it elsewhere and it's wrong.
 
-The DLLs in `dist/` are the v1.4.7 build artifacts, packaged for anyone who'd
+The DLLs in `dist/` are the v1.5.0 build artifacts, packaged for anyone who'd
 rather not install a compiler (`make_native_zip.py` lays them out relative to
-BepInEx — `plugins\` and `VRLive\` — in `VRLive-Native-v1.4.7.zip`):
+BepInEx — `plugins\` and `VRLive\` — in `VRLive-Native-v1.5.0.zip`):
 
 | File                  | first 16 hex of sha256 |
 | --------------------- | ---------------------- |
-| `VRLiveNative.dll`    | `96f9d644caf4c78e`     |
+| `VRLiveNative.dll`    | `172e7c3302913949`     |
 | `VRLiveBootstrap.dll` | `05d48bccef0df13a`     |
 
 ## Tested environment

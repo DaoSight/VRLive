@@ -115,12 +115,16 @@ namespace VrLive
         // 改某个命令的语义，两边一起 +1。
         //
         // 单一真相放在这里（托管侧）：C++ 那边只有一行 #define，照着这里抄。
-        const int NATIVE_API_VER = 108;
+        // 109：FEEDS 改成「投递即返回」，新增 FEEDW（覆盖某一格之前等它上一轮
+        // 编完）。108 上存文件是「推一帧等编完」，3D 引擎和编码器串行，8K 只有
+        // 18 fps。脚本必须和 109 配对：对着 108 的 dll 发 FEEDW 会被当未知命令，
+        // 录制直接丢全部帧。
+        const int NATIVE_API_VER = 109;
 
         // 试验版（VRLiveExperimental）的原生层号。**故意跟正式版不同号**：
         // 它多一条 NR 命令、默认开着 DLSS-NR，混装到正式版脚本上会把录制拖到个位数 fps。
         // 只用来在建议行里点名「你装的是试验版那份」，不是一个需要维护的协议版本。
-        const int NATIVE_API_VER_EXP = 109;
+        const int NATIVE_API_VER_EXP = 110;
 
         // ---- 界面上给用户看的东西：发行包全名，不是 api 号 ----
         //
@@ -132,7 +136,7 @@ namespace VrLive
         // api 数字变了（以及发行包改名了），这里的名字也要换。
         // 已发布的上一份是 v1.4.7，它的 HELLO 里连 api= 都没有，报不出号 ——
         // 面板只能笼统说「版本过旧」，那是对的，我们确实无从判断它是 v1.4.5 还是 v1.4.7。
-        const string NATIVE_VER_NAME = "VRLive-Native-v1.4.8";
+        const string NATIVE_VER_NAME = "VRLive-Native-v1.5.0";
 
         // ProbeNative 的返回码，跟上面两套状态无关：它只回答「8899 那头是什么」。
         const int NP_OK = 0;        // 通，握手是 HELLO
