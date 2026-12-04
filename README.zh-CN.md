@@ -18,11 +18,11 @@ LilyRender360 shader（MIT）。许可见文末。
 
 三种装法，选一种：
 
-**一次到位** —— 把 `Release/v1.5.0.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
+**一次到位** —— 把 `Release/v1.5.1.zip` 解压到 VaM 的根目录（VaM.exe 所在的那一层）。
 包里的路径就是相对根目录排的，两个 DLL、插件本体、转 mp4 的批处理会各自归位，
 不用手动挪任何文件。
 
-**只要插件，从 Hub 装** —— 把 `DaoSight.VRLive.12.var` 丢进 `AddonPackages`。这个
+**只要插件，从 Hub 装** —— 把 `DaoSight.VRLive.13.var` 丢进 `AddonPackages`。这个
 `.var` 里只有 C# 那一半，原生层是另一个下载，见下。
 
 **从源码构建** —— 见文末「构建」。
@@ -307,8 +307,8 @@ bootstrap/   加载器源码，编译产物 = <VaM>\BepInEx\plugins\VRLiveBootst
 dist/        上面两个 DLL 的预编译版本；VRLive-Native-*.zip 就是用它打的
 docs/        原生层设计笔记（NVENC 零拷贝那段走过的弯路）
 tools/       .h265 / .h264 转 mp4 的批处理，用法见 tools/readme.txt
-Release/     v1.5.0.zip（解压到 VaM 根目录即装好）、DaoSight.VRLive.12.var（Hub）、
-             VRLive-Native-v1.5.0.zip（只有原生层）
+Release/     v1.5.1.zip（解压到 VaM 根目录即装好）、DaoSight.VRLive.13.var（Hub）、
+             VRLive-Native-v1.5.1.zip（只有原生层）
 ```
 
 `plugin/` 是 VaM 直接加载的那一份；`native/` 和 `bootstrap/` 只负责把原生层塞进进程，
@@ -335,13 +335,13 @@ C# 那一层不用编译 —— VaM 加载场景时按 `VRLive.cslist` 现场编
 所以仓库里也没有 `.csproj`：它只是 IDE 补全用的，里面的 `HintPath` 是按 `Custom/Scripts/VRLive`
 这个位置写的相对路径，挪出来就是错的。
 
-`dist/` 里那两份 DLL 是 v1.5.0 的构建产物，不想装编译器的直接拷
+`dist/` 里那两份 DLL 是 v1.5.1 的构建产物，不想装编译器的直接拷
 （`make_native_zip.py` 会把它们按 BepInEx 布局（`plugins\` / `VRLive\`）打成
-`VRLive-Native-v1.5.0.zip`）：
+`VRLive-Native-v1.5.1.zip`）：
 
 | 文件                    | sha256 前 16 位      |
 | --------------------- | ------------------ |
-| `VRLiveNative.dll`    | `172e7c3302913949` |
+| `VRLiveNative.dll`    | `fdbf9fc0763a0f9f` |
 | `VRLiveBootstrap.dll` | `05d48bccef0df13a` |
 
 ## 验证过的运行环境

@@ -5244,9 +5244,16 @@ static void ServeClient(SOCKET client)
             // 桌面 HUD 用的实时吞吐。只回累计字节，速率由 C# 那边按秒差算 ——
             // 原生这边不存时间窗，也就不会有「窗口多长」这种需要同步的约定。
             // outMode 一起回去：C# 拿到 0 就知道该看 fileBytes 而不是 httpBytes。
-            SendLine(client, "STATOK %llu %llu %d",
+            //
+            // 第四段是**真正过完编码器**的帧数（g_st.frames，每拿到一份码流 +1），
+            // 和 C# 自己数的「相机生成了多少帧」是两个数：推流按设计丢帧，两个数
+            // 差得远是正常的；存文件走 FEEDS，两者应当相等，差一帧就是流水线漏了。
+            // **追加在末尾、不改前三段**：老脚本只读前三个字段，新字段对它无害；
+            // 反过来老 dll 只回三段，C# 那边按「缺字段」降级显示 —，不判死通道。
+            SendLine(client, "STATOK %llu %llu %d %u",
                 (unsigned long long)g_totalHttpBytes,
-                (unsigned long long)g_totalFileBytes, g_st.outMode);
+                (unsigned long long)g_totalFileBytes, g_st.outMode,
+                (unsigned)g_st.frames);
         }
         else if (_strnicmp(line, "PROBE ", 6) == 0)
         {

@@ -980,6 +980,10 @@ namespace VrLive
                 // 原生层健康检查：启动后几秒内探几次，出结果就不再跑。
                 HealthTick();
 
+                // 开流期间把「单眼分辨率 / 帧率 / 码率」三个滑块置灰，停了自动恢复。
+                // 这三个值已经写进正在跑的编码会话，改滑块只会让面板骗人。
+                LockStreamSetup();
+
                 // 按钮冷却到点就恢复可点。忙的时候已经置灰，不用每帧重刷。
                 if (!streamBusy && streamBusyUntil > 0f
                     && Time.realtimeSinceStartup >= streamBusyUntil)

@@ -117,6 +117,15 @@ namespace VrLive
         JSONStorableFloat   streamPlanarFovChooser;
 
         JSONStorableFloat streamEyeSizeChooser, streamMbpsChooser, streamFpsChooser;
+        // 开流期间要置灰的三个滑块。这三个值在 START 那一刻就写进了编码会话
+        // （分辨率进 nvEncInitializeEncoder 的缓冲、帧率进 SPS、码率进 RC 配置），
+        // 开流后改滑块**不会改正在跑的那条流**：
+        //   · 帧率是唯一会真出事的 —— C# 的 RenderGateOpen() 读滑块现值，立刻按新值
+        //     放行，而原生 nextFeedSec 还按 START 快照收，差额被静默丢掉（实测一轮
+        //     丢 26%），屏幕上是「相机生成 45 / 码流推送 35」。
+        //   · 分辨率、码率改了则完全不生效，只是让面板显示与新流对不上。
+        // 两种都不是用户想要的结果，所以开流期间直接置灰（LockStreamSetup）。
+        UIDynamicSlider streamEyeSizeUi, streamFpsUi, streamMbpsUi;
         // 码率自动：按「合成后的整幅尺寸 × 输出帧率」算，不用每次猜。
         JSONStorableBool streamAutoBitrateChooser;
         JSONStorableStringChooser streamQualityChooser;
@@ -671,6 +680,10 @@ namespace VrLive
             hudStatFileBytes = 0;
             hudStatSampleTime = Time.unscaledTime;
             hudRealMbps = -1f;
+            // 编码帧数同理：原生的 g_st.frames 每次 START 从 0 起，这边基准也得跟着归零，
+            // 否则第一次差分拿到的是「上一轮的余数」，会先显示一秒假数字。
+            hudStatEncFrames = 0;
+            hudEncFps = -1f;
             // 立刻把 HUD 打出来，别等第一次每秒刷新：开流那一下必须能看到
             // 「相机确实起来了」，晚一秒的反馈在手感上完全是两回事。
             UpdateHudText();

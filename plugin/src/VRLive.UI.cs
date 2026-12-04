@@ -188,7 +188,8 @@ namespace VrLive
             // 「VR相机切换为预览模式」：勾上 = 预览走平面透视（每眼 1 遍），
             // 不勾 = 走 cubemap 全景（每眼 5 遍）。默认勾着省资源；
             // 开始相机时自动取消（相机必须要 cubemap），结束后还原。
-            // 「VR相机切换为预览模式」勾选框也在底部「开关」区，这里只剩 FOV 滑块。
+            // 「VR相机切换为预览模式」勾选框 2026-12-04 起不再建（见 UI.cs 开关区），
+            // 这里只剩 FOV 滑块。
             streamPlanarFovChooser = new JSONStorableFloat("预览 FOV", 100, 60, 140, true, true);
             RegisterFloat(streamPlanarFovChooser);
             LocReg(CreateSlider(streamPlanarFovChooser, true), "预览 FOV");
@@ -228,7 +229,8 @@ namespace VrLive
             streamEyeSizeChooser = new JSONStorableFloat("相机单眼分辨率",
                 streamHttp ? STREAM_EYE_STREAM : STREAM_EYE_FILE, 480, 4096, true, true);
             RegisterFloat(streamEyeSizeChooser);
-            LocReg(CreateSlider(streamEyeSizeChooser, true), "相机单眼分辨率");
+            streamEyeSizeUi = CreateSlider(streamEyeSizeChooser, true);
+            LocReg(streamEyeSizeUi, "相机单眼分辨率");
 
             // ============ 码率：默认自动 ============
             // 「这次该开多少」不该是个手感问题。码率 = 整幅像素 × 输出帧率 × bpp，
@@ -238,7 +240,8 @@ namespace VrLive
 
             streamMbpsChooser = new JSONStorableFloat("相机码率", 100, 10, 400, true, true);
             RegisterFloat(streamMbpsChooser);
-            LocReg(CreateSlider(streamMbpsChooser, true), "相机码率");
+            streamMbpsUi = CreateSlider(streamMbpsChooser, true);
+            LocReg(streamMbpsUi, "相机码率");
 
             // ============ 存文件：恒定 QP，码率滑块不参与 ============
             //
@@ -285,7 +288,8 @@ namespace VrLive
             // 恒定输出帧率。36 是实测甜点：P4 预设 enc 10ms，2560 眼宽 GPU 71%。
             streamFpsChooser = new JSONStorableFloat("相机帧率（恒定）", 36, 15, 60, true, true);
             RegisterFloat(streamFpsChooser);
-            LocReg(CreateSlider(streamFpsChooser, true), "相机帧率（恒定）");
+            streamFpsUi = CreateSlider(streamFpsChooser, true);
+            LocReg(streamFpsUi, "相机帧率（恒定）");
             streamFpsChooser.setCallbackFunction += (float v) => { RefreshBitrateInfo(); };
 
             // 上面四个控件的值都齐了，这里补一次初始文字
@@ -438,7 +442,10 @@ namespace VrLive
             // ===================== 10. 高级 =====================
             JSONStorableStringChooser frameRateChooser = SetupChooserLoc("目标帧率上限", FRAMERATE_NAMES, DEFAULT_FRAMERATE_IDX, true, "目标帧率上限");
             // 这一组勾选框全部在面板底部的「开关」区统一创建。
-            JSONStorableFloat previewSizeChooser = SetupSliderLoc("预览尺寸（%）", previewSize * 100f, 1f, ((float)(Screen.height * (1 - previewPadding * 3f)) / (float)Screen.width) * 100f, true, "预览尺寸（%）");
+            // 预览尺寸（%）：桌面那块预览窗口的大小。2026-12-04 起隐藏 —— 用户的判断是
+            // 「无用」，而且它挂在 Setup 的重建条件里（oldPreviewSize != previewSize），
+            // 摆在外面只是给「开流中手滑改一下、整条 RT 重建」留了个口子。
+            JSONStorableFloat previewSizeChooser = HiddenFloat("预览尺寸（%）", previewSize * 100f, 1f, ((float)(Screen.height * (1 - previewPadding * 3f)) / (float)Screen.width) * 100f);
 
             // ===================== 只读状态 =====================
             // 这三个只留 storable、不建控件：它们只在 Setup() / 渲染结束时写一次，
@@ -751,7 +758,10 @@ namespace VrLive
             // 留在原位的三个是开工前必须先定的：隐藏其他相机（决定桌面上看不看得到）、
             // 渲染总开关（关掉连相机都起不来）、码率自动（决定下面码率滑块算不算数）。
             unpauseVideoOnRenderChooser = SetupToggleLoc("渲染时恢复视频播放", true, false, "渲染时恢复视频播放");
-            streamPlanarSbsChooser = SetupToggleLoc("VR相机切换为预览模式", true, false, "VR相机切换为预览模式");
+            // 「VR相机切换为预览模式」2026-12-04 起隐藏（用户判断无用）。storable 全保留：
+            // StreamStart 仍然会在开流时把它顶成 false、结束后按 planarWasOnBeforeStream 还原，
+            // 只是界面上不再有这个勾选框 —— 也就是说「开流时强制退出平面预览」这条逻辑照旧。
+            streamPlanarSbsChooser = HiddenToggle("VR相机切换为预览模式", true);
             cubemapSkipShadowChooser = SetupToggleLoc("全景渲染时关闭实时阴影", false, false, "全景渲染时关闭实时阴影");
             shadowBudgetChooser = SetupChooserLoc("录制阴影预算", SHADOW_BUDGET_NAMES, 0, false, "录制阴影预算", "Full", "Balanced (rough far shadows)", "Cheap (near shadows only)");
             // VR180 只有前半球有用，四个侧面各有一半落在后半球。打开后
@@ -948,6 +958,81 @@ namespace VrLive
             if (txt.color != wantColor) txt.color = wantColor;
         }
 
+        // 开流期间置灰「单眼分辨率 / 帧率 / 码率」。理由见 VRLive.Stream.cs 里
+        // streamEyeSizeUi 那段：这三项在 START 那一刻就写进编码会话了，开流后改滑块
+        // 要么只为害（帧率：C# 放开、原生按旧值收，实测丢 26%），要么纯误导
+        // （分辨率、码率根本不生效，只让面板上的「设定」和实际对不上）。
+        //
+        // 分两道：① 把 UI 上能改值的入口都堵住；② 每帧把 storable 按回 START 快照。
+        // 只做 ① 不管用 —— 这个控件上不止 Slider 一个入口，见 SetSliderEnabled。
+        //
+        // 每帧调一次，但堵 UI 只在状态翻转时做 —— 平时就是一次 int 比较。
+        int setupLockState = -1;
+        int setupSnapCount;
+
+        void LockStreamSetup()
+        {
+            int want = streamOn ? 1 : 0;
+            if (want != setupLockState)
+            {
+                setupLockState = want;
+                bool on = (want == 0);
+                SetSliderEnabled(streamEyeSizeUi, on);
+                SetSliderEnabled(streamFpsUi, on);
+                SetSliderEnabled(streamMbpsUi, on);
+                if (on) setupSnapCount = 0;
+            }
+            if (want == 1) SnapStreamSetup();
+        }
+
+        // 置灰只是给眼睛看的，保底在这一段：开流期间不管谁改了 storable ——
+        // 数字框回车、快捷按钮、恢复默认、别的脚本、快捷键 —— 下一帧一律按回
+        // START 那一刻真正写进编码会话的值。这样「UI 上还有没有漏掉的入口」
+        // 不影响正确性，也不再依赖我有没有把四个入口全找齐。
+        void SnapStreamSetup()
+        {
+            if (activeStreamFps <= 0) return;   // 快照还没建立
+            SnapChooser(streamFpsChooser, activeStreamFps, "帧率");
+            SnapChooser(streamEyeSizeChooser, streamEyeSize, "单眼分辨率");
+            SnapChooser(streamMbpsChooser, streamMbps, "码率");
+        }
+
+        void SnapChooser(JSONStorableFloat st, int want, string what)
+        {
+            if (st == null) return;
+            if (Mathf.Abs(st.val - want) < 0.5f) return;
+            if (setupSnapCount < 3)
+            {
+                setupSnapCount++;
+                DebugLog("VRLive: 开流中改「" + what + "」无效 " + (int)st.val + " → " + want);
+            }
+            st.val = want;
+        }
+
+        // 一个 UIDynamicSlider 上有四个能改值的入口，UGUI 的 interactable 只管第一个：
+        //   slider                    手柄/点轨道   ← interactable 挡得住
+        //   sliderControl             整条轨道拖/滚轮 ← 要 MonoBehaviour.enabled
+        //   sliderValueTextFromFloat  数字框（InputField）← 点进去能直接键入
+        //   quickButtonM1..P4         ±1/±4        ← 直接写 storable
+        // 前三个在这里关。快捷按钮不关：它可能是 VaM 按 autoSetQuickButtons 自动加的，
+        // 关掉再开会把按钮组状态搞乱，交给 SnapStreamSetup 兜。
+        //
+        // 灰手柄/灰数字是 Unity 按 Selectable 的 disabledColor 自己画的，不用改颜色。
+        void SetSliderEnabled(UIDynamicSlider d, bool on)
+        {
+            if (d == null) return;
+
+            if (d.slider != null && d.slider.interactable != on)
+                d.slider.interactable = on;
+
+            if (d.sliderControl != null && d.sliderControl.enabled != on)
+                d.sliderControl.enabled = on;
+
+            var stf = d.sliderValueTextFromFloat;
+            if (stf != null && stf.UIInputField != null && stf.UIInputField.interactable != on)
+                stf.UIInputField.interactable = on;
+        }
+
         void RefreshStreamTargetLines()
         {
             if (streamStatLine2 == null) return;
@@ -1040,6 +1125,12 @@ namespace VrLive
         // 实际吞吐（Mbps）。负数 = 这一秒还没算出有效值。
         float hudRealMbps = -1f;
 
+        // 真正过完编码器的帧率。负数 = 还没有有效值，或者原生没给这个数
+        // （v1.5.0 及以前的 dll 只回三段），此时 HUD 显示 —。
+        float hudEncFps = -1f;
+        long hudStatEncFrames;
+        bool hudEncUnsupported;
+
         // 每秒一次：问原生要累计发出的字节，跟上一秒做差算实际速率。
         //
         // 为什么要问原生：C# 这边只知道「往编码器喂了多少帧」，不知道编码器
@@ -1070,6 +1161,18 @@ namespace VrLive
             if (!long.TryParse(t[2], out fb)) return;
             if (!int.TryParse(t[3], out mode)) return;
 
+            // 第四段：编码器实际吐出的帧数。缺了就把 hudEncFps 一直留成 -1，
+            // HUD 显示 —。**不判死通道、不重试**：这只是一个显示项，面板上少
+            // 一个数字远好过让用户以为相机坏了（旧 dll 仍能正常录制）。
+            long enc = 0;
+            bool haveEnc = t.Length >= 5 && long.TryParse(t[4], out enc);
+            if (!haveEnc && !hudEncUnsupported)
+            {
+                hudEncUnsupported = true;
+                SilentLog("VRLive: 原生层 STAT 不含编码帧数（dll 是 v1.5.0 及以前），"
+                    + "HUD 的「码流推送」显示 —。要这个数就换 dist\\VRLiveNative.dll。");
+            }
+
             float now = Time.unscaledTime;
             float dt = now - hudStatSampleTime;
             if (hudStatBase && dt > 0.2f)
@@ -1079,9 +1182,17 @@ namespace VrLive
                 long db = (mode == 1) ? (hb - hudStatHttpBytes) : (fb - hudStatFileBytes);
                 if (db < 0) db = 0;
                 hudRealMbps = (float)(db * 8.0 / dt / 1e6);
+
+                if (haveEnc)
+                {
+                    long de = enc - hudStatEncFrames;
+                    if (de < 0) de = 0;
+                    hudEncFps = de / dt;
+                }
             }
             hudStatHttpBytes = hb;
             hudStatFileBytes = fb;
+            hudStatEncFrames = enc;
             hudStatSampleTime = now;
             hudStatBase = true;
         }
@@ -1101,13 +1212,24 @@ namespace VrLive
             float fps = streamOutFps > 0.05f ? streamOutFps
                 : (streamFpsChooser != null ? streamFpsChooser.val : 0f);
 
+            // 两个帧率必须分开写，不能合成一个数：
+            //   相机生成 = 渲染出来、真送进喂帧通路的帧（C# 自己数的 streamOutFps）；
+            //   码流推送 / 写盘推送 = 原生编完的帧（STAT 的第四段）。
+            // 推流时这两个数**本来就差很远**（按设计丢帧，8K 实测 53 送 / 20.8 编），
+            // 以前只显示「送」，看着像编码器吃下了全部，才让人误以为帧率没问题。
+            // 存文件走 FEEDS，两个数应当相等 —— 不相等就是流水线漏帧。
+            string camFps = fps.ToString("F1") + " fps";
+            string encFps = hudEncFps >= 0f ? hudEncFps.ToString("F1") + " fps" : "—";
+            string lead = (eye * 2) + "x" + eye
+                + "   " + T("相机生成：") + camFps
+                + "   " + T(streamHttp ? "码流推送：" : "写盘推送：") + encFps;
+
             if (streamHttp)
             {
                 string rate = hudRealMbps >= 0f
                     ? hudRealMbps.ToString("F1") + " Mbps"
                     : T("设定 ") + streamMbps + " Mbps";
-                hudText1 = (eye * 2) + "x" + eye + "   " + fps.ToString("F1")
-                    + " fps   " + rate;
+                hudText1 = lead + "   " + rate;
                 hudText2 = "http://" + GetLiveHost() + "/" + STREAM_URL_PATH;
             }
             else
@@ -1116,8 +1238,7 @@ namespace VrLive
                 string rate = hudRealMbps >= 0f
                     ? hudRealMbps.ToString("F1") + " Mbps" + T(" 写盘")
                     : "";
-                hudText1 = (eye * 2) + "x" + eye + "   " + fps.ToString("F1")
-                    + " fps   QP " + qp + (rate.Length > 0 ? "   " + rate : "");
+                hudText1 = lead + "   QP " + qp + (rate.Length > 0 ? "   " + rate : "");
                 hudText2 = GetVAMPath() + "/Saves/VrLive";
 
                 // 已录 / 目标帧数，接在第一行末尾 —— 不加第三行：HUD 一变高，

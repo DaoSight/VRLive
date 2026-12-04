@@ -136,7 +136,11 @@ namespace VrLive
         // api 数字变了（以及发行包改名了），这里的名字也要换。
         // 已发布的上一份是 v1.4.7，它的 HELLO 里连 api= 都没有，报不出号 ——
         // 面板只能笼统说「版本过旧」，那是对的，我们确实无从判断它是 v1.4.5 还是 v1.4.7。
-        const string NATIVE_VER_NAME = "VRLive-Native-v1.5.0";
+        // v1.5.1：原生 STAT 回包末尾加了「已编码帧数」（HUD 的「码流推送/写盘推送」）。
+        // 只是追加字段、不改前三段，所以 **api 号不动**（仍是 109）：v1.5.0 的 dll
+        // 配这份脚本照样能录，只是 HUD 那一项显示 —。api 只留给「不换 dll 就会出错」
+        // 的改动，显示项不够格。
+        const string NATIVE_VER_NAME = "VRLive-Native-v1.5.1";
 
         // ProbeNative 的返回码，跟上面两套状态无关：它只回答「8899 那头是什么」。
         const int NP_OK = 0;        // 通，握手是 HELLO
